@@ -18,12 +18,16 @@
 в нём со своими разделами, если она не мусор по новым правилам и её можно показывать; новая копия такой песни не добавляется.
 Можно ли её показывать, спрашиваем oEmbed по очереди — каждый день седьмую часть; уходит только при точном «нельзя» (401, 404).
 
-Каталог не собирается (выход с кодом 2, OUT/karaoke.json нет — workflow оставляет вчерашний), если не скачался каталог с
-ТВ, если сборка убрала бы с ТВ слишком много песен (что-то сломалось: канал сменил названия, YouTube отвечает не так) или
-если каталог вышел слишком большим.
+Каталог не собирается (выход с кодом 2, OUT/karaoke.json нет — workflow оставляет вчерашний, а запуск красный: GitHub
+пишет владельцу), если не прочитан каталог с ТВ, если сборка убрала бы с ТВ слишком много песен (что-то сломалось: канал
+сменил названия, YouTube отвечает не так) или если песен с ТВ уже больше предела каталога (новые песни добавляются, пока
+каталог не дошёл до предела). Убрать много правильно (канал удалил видео) — ручной запуск workflow с галочкой kar_allow_drop.
 
 Запуск: python tools/karaoke_build.py OUT  → OUT/karaoke.json
         python tools/karaoke_build.py --self-test
+Переменные (их ставит workflow ny-build.yml): KAR_PUB — копия каталога с ТВ из ветки ny-data (без неё — raw); KAR_MARK —
+файл, куда при отказе пишем причину (последний шаг workflow красит запуск в красный); KAR_ALLOW_DROP=true — снять предел
+убранных песен.
 
 karaoke.json: {"b": дата, "s": [[id, песня, исполнитель, секунды], ...], "c": {раздел: [номера в s], ...}}
 Разделы: ny (новогодние), kids (детские), pop (популярное), ru (наши), world (зарубежные), uz (узбекские).
@@ -43,19 +47,26 @@ import urllib.request
 import zlib
 
 UA = 'Mozilla/5.0 (SunicApps karaoke-build)'
-# каталог, который уже на ТВ: его песни остаются (ТВ хранит «Мои песни», «Пели недавно» и очередь по id видео).
-# raw — три попытки, потом jsDelivr; не скачался или в нём меньше PUB_MIN песен — каталог не собираем: без него песни,
-# сохранённые на ТВ, пропали бы насовсем (назавтра сборка читает уже новый каталог)
-PUB_URLS = ('https://raw.githubusercontent.com/sunic007/lampa-samsung/ny-data/karaoke.json',
-            'https://cdn.jsdelivr.net/gh/sunic007/lampa-samsung@ny-data/karaoke.json')
+# каталог, который уже на ТВ: его песни остаются (ТВ хранит «Мои песни», «Пели недавно» и очередь по id видео). В workflow —
+# только копия из ветки ny-data, которую шаг перед сборкой достаёт через git (KAR_PUB): ровно то, что на ТВ. У себя (без
+# KAR_PUB) — raw, три попытки. jsDelivr не берём: его копия бывает старой, и песни, добавленные после неё, пропали бы мимо
+# предела. Не прочитан или в нём меньше PUB_MIN песен — каталог не собираем: без него песни, сохранённые на ТВ, пропали бы
+# насовсем (назавтра сборка читает уже новый каталог)
+PUB_URL = 'https://raw.githubusercontent.com/sunic007/lampa-samsung/ny-data/karaoke.json'
 PUB_MIN = 1000
 # одна сборка убирает с ТВ не больше max(GONE_MIN, GONE_PART от каталога) песен и не больше SEC_PART песен раздела —
-# больше значит, что-то сломалось: каталог не собираем
+# больше значит, что-то сломалось: каталог не собираем (снять предел — KAR_ALLOW_DROP)
 GONE_MIN, GONE_PART, SEC_PART = 30, 0.02, 0.05
-# песни с ТВ, которые есть в списках каналов, проверяем oEmbed по очереди: каждый день своя седьмая часть
+# песни с ТВ, которые есть в списках каналов (и песни раздела, канал которого не ответил), проверяем oEmbed по очереди:
+# каждый день своя седьмая часть
 RECHECK = 7
-# каталог больше — что-то не так (ТВ качает его целиком): не собираем
+# предел каталога (ТВ качает его целиком): новые песни добавляем, пока не дошли до него; песен с ТВ уже больше — не собираем
 MAX_SONGS, MAX_BYTES = 8000, 700 * 1024
+# oEmbed ответил 403 на все попытки: видео закрыто — или YouTube не пускает нас. «Нельзя», только если таких ответов меньше
+# FORBID_PART ответов oEmbed о песнях с ТВ, иначе «не знаем»
+FORBID, FORBID_PART = '403', 0.01
+# id видео — как проверяет ТВ (KAR_ID в parts/bsstream/75-karaoke.js)
+VID = re.compile(r'[A-Za-z0-9_-]{11}')
 # только «… (Караоке)» в конце названия: на канале есть и каверы, и клипы с текстом («(Текст Lyrics)»)
 KARAOKE_ONLY = re.compile(r'[(\[](караоке|karaoke)[)\]]\s*$', re.I)
 # «(Караоке)» в скобках («Калинка» так подписывает все песни; без скобок там стримы, конкурсы, реклама, трейлер канала)
@@ -94,7 +105,9 @@ NY_WORD = re.compile(r'(?<!\w)(нов(ый|ого|ом|ым)\s+год|новог
 # новогодние песни без новогоднего слова в названии; название — это или с него начинается («Три белых коня из к/ф …»)
 NY_SONGS = ('Снежинка', 'Три белых коня', 'Пять минут', 'Кабы не было зимы', 'Потолок ледяной', 'Опять метель', 'Let It Snow',
             'Winter Wonderland', 'Sleigh Ride', 'Silent Night', 'Mistletoe')
-NY_DMAX = 480       # длиннее — сборник, а не песня: в «Новогодние» не идёт
+# длиннее — сборник, а не песня: в «Новогодние» не идёт (сборники Stingray — 12–14 минут; «Новый год и Зверюшки» Кукутиков —
+# 9 минут, песня)
+NY_DMAX = 600
 KIDS_WORD = re.compile(r'(детск|для детей|мультфильм|м/ф|из мультика|kids)', re.I)
 # мультсериалы для взрослых: «Радуга и солнце есть у беса (из м/ф "Отель Хазбин")» — не детская
 KIDS_NOT = re.compile(r'хазбин|hazbin|адский босс|helluva|18\+', re.I)
@@ -281,22 +294,26 @@ def yt_dlp(cid, n):
             for x in j.get('entries') or []]
 
 
-def embeddable(vid):
-    """oEmbed → True: можно показывать в приложении; False: 401 — владелец запретил, 404 — удалено; None — не знаем
-    (429, 403, 5xx, сеть: YouTube так и не ответил толком за три попытки)."""
+def embeddable(vid, opener=None, sleep=time.sleep):
+    """oEmbed → True: можно показывать в приложении; False: 401 — владелец запретил, 404 — удалено; FORBID — 403 на все три
+    попытки (видео закрыто или YouTube не пускает нас: «нельзя» или «не знаем» — решает gather по доле таких ответов);
+    None — не знаем (429, 5xx, сеть: YouTube так и не ответил толком за три попытки). opener — для self-test."""
     u = 'https://www.youtube.com/oembed?format=json&url=https://www.youtube.com/watch?v=' + vid
+    opener = opener or (lambda req: urllib.request.urlopen(req, timeout=15))
+    forb = 0
     for n in range(3):
         if n:
-            time.sleep(2 + 3 * n)             # 429 / 5xx — YouTube просит подождать: ждём и спрашиваем снова
+            sleep(2 + 3 * n)                  # 429 / 5xx / 403 — YouTube просит подождать: ждём и спрашиваем снова
         try:
-            with urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': UA}), timeout=15):
+            with opener(urllib.request.Request(u, headers={'User-Agent': UA})):
                 return True
         except urllib.error.HTTPError as e:
             if e.code in (401, 404):
                 return False
+            forb += e.code == 403
         except Exception:
             pass
-    return None
+    return FORBID if forb == 3 else None
 
 
 def ny_title(s):
@@ -334,13 +351,14 @@ def take(title, kind, need=None, d=0, was=False):
 
 
 def song(e, kind, need=None):
-    """Видео канала (id, title, duration, views) → песня каталога или None: длина DMIN–DMAX, название годится (take).
-    Детская — по словам «мультфильм», «детская» в названии видео, кроме мультсериалов для взрослых (KIDS_NOT)."""
+    """Видео канала (id, title, duration, views) → песня каталога или None: длина DMIN–DMAX, название годится (take) и не
+    пустое (строку без названия ТВ не показывает). Детская — по словам «мультфильм», «детская» в названии видео, кроме
+    мультсериалов для взрослых (KIDS_NOT)."""
     vid, d, title = e.get('id') or '', e.get('duration'), e.get('title') or ''
-    if not re.fullmatch(r'[\w-]{11}', vid) or d is None or not (DMIN <= d <= DMAX):
+    if not VID.fullmatch(vid) or d is None or not (DMIN <= d <= DMAX):
         return None
     p = take(title, kind, need, d)
-    if not p:
+    if not p or not p[0].strip():
         return None
     cats = {kind}
     if p[2]:
@@ -362,18 +380,30 @@ class Refuse(Exception):
     """Каталог не собираем: OUT/karaoke.json не пишем, выходим с кодом 2 — workflow оставит вчерашний каталог."""
 
 
+class TooMany(Refuse):
+    """Сборка убрала бы с ТВ слишком много песен (guard): снимается ручным запуском с kar_allow_drop."""
+
+
 def read_pub(j):
-    """karaoke.json → {id: {id, s, a, d, c — разделы ru/world/uz/kids, ny — была в «Новогодних», i — место в каталоге}}."""
+    """karaoke.json → ({id: {id, s, a, d, c — разделы ru/world/uz/kids, ny — была в «Новогодних», i — место в каталоге}},
+    [(место, разделы) строк, которые ТВ не показывает]). Строку ТВ не показывает, если в ней нет id видео или названия
+    (karPrep в 75-karaoke.js) — такие сборка считает убранными с ТВ (guard): иначе они пропадали бы мимо предела."""
     sec = collections.defaultdict(set)
     for c in ('ru', 'world', 'uz', 'kids', 'ny'):
         for i in j['c'].get(c) or []:
             sec[i].add(c)
-    out = {}
+    out, bad = {}, []
     for i, x in enumerate(j['s']):
-        if isinstance(x, list) and len(x) >= 4 and isinstance(x[0], str) and re.fullmatch(r'[\w-]{11}', x[0]) and x[1]:
-            out[x[0]] = {'id': x[0], 's': nfc(str(x[1])), 'a': nfc(str(x[2] or '')), 'd': int(x[3] or 0),
-                         'c': sec[i] - {'ny'}, 'ny': 'ny' in sec[i], 'i': i}
-    return out
+        if not (isinstance(x, list) and len(x) >= 2 and isinstance(x[0], str) and VID.fullmatch(x[0]) and x[1]):
+            bad.append((i, sec[i] - {'ny'}))
+            continue
+        try:
+            d = int(x[3] or 0) if len(x) > 3 else 0
+        except (TypeError, ValueError):
+            d = 0                                     # ТВ так же: длина не число — 0
+        out[x[0]] = {'id': x[0], 's': nfc(str(x[1])), 'a': nfc(str(x[2] or '')) if len(x) > 2 else '', 'd': d,
+                     'c': sec[i] - {'ny'}, 'ny': 'ny' in sec[i], 'i': i}
+    return out, bad
 
 
 def fetch(url, timeout=30):
@@ -381,21 +411,31 @@ def fetch(url, timeout=30):
         return r.read()
 
 
-def published(get=fetch, sleep=time.sleep, log=print):
-    """Каталог, который сейчас на ТВ (ветка ny-data; read_pub). raw — три попытки с паузами, потом jsDelivr. Не скачался или в
-    нём меньше PUB_MIN песен — Refuse."""
+def published(path=None, get=fetch, sleep=time.sleep, log=print):
+    """Каталог, который сейчас на ТВ → read_pub. path — копия из ветки ny-data (workflow достаёт её через git: ровно то, что
+    на ТВ): только она, сеть не спрашиваем. Без path (запуск у себя) — raw, три попытки с паузами. Не прочитан или в нём
+    меньше PUB_MIN песен — Refuse."""
+    def read(data):
+        pub, bad = read_pub(json.loads(data.decode('utf-8')))
+        if len(pub) < PUB_MIN:
+            raise ValueError('в нём %d песен' % len(pub))
+        return pub, bad
+    if path:
+        try:
+            with open(path, 'rb') as f:
+                return read(f.read())
+        except Exception as e:
+            raise Refuse('каталог с ТВ из ветки ny-data не прочитан (%s: %s) — без него песни, сохранённые на ТВ, пропали бы'
+                         % (path, str(e)[:80]))
     err = ''
-    for url, pause in ((PUB_URLS[0], 0), (PUB_URLS[0], 5), (PUB_URLS[0], 15), (PUB_URLS[1], 0), (PUB_URLS[1], 15)):
+    for pause in (0, 5, 15):
         if pause:
             sleep(pause)
         try:
-            pub = read_pub(json.loads(get(url).decode('utf-8')))
-            if len(pub) >= PUB_MIN:
-                return pub
-            err = 'в нём %d песен' % len(pub)
+            return read(get(PUB_URL))
         except Exception as e:
             err = str(e)[:80]
-        log('каталог с ТВ', url.split('/')[2], '—', err)
+        log('каталог с ТВ', PUB_URL.split('/')[2], '—', err)
     raise Refuse('каталог с ТВ не скачался (%s) — без него песни, сохранённые на ТВ, пропали бы' % err)
 
 
@@ -403,17 +443,24 @@ def gather(chans, pub, emb=embeddable, day=0, log=print):
     """Видео каналов → (песни с ТВ, новые песни, убранные с ТВ [(id, почему)], сколько раз oEmbed не ответил).
     chans: [(канал, раздел, need, видео)], pub: каталог на ТВ (published()). Песня с ТВ остаётся со своими разделами
     («Новогодние» — по новым правилам), название — по сегодняшнему списку канала. Уходит, только если она мусор по новым
-    правилам или oEmbed точно её не покажет (401, 404): у тех, что есть в списках каналов, спрашиваем по очереди (каждый
-    день своя седьмая часть — RECHECK), у тех, что нет, — каждый раз; «не знаем» — остаётся. Канал не ответил (пустой
-    список) — песни с ТВ его раздела остаются как были, oEmbed не спрашиваем. Песня, которой нет в списках, — на прежнем
-    месте в каталоге (просмотры — как у соседей по каталогу на ТВ)."""
+    правилам или oEmbed точно её не покажет (401, 404; 403 — если таких ответов мало, FORBID_PART): у тех, что есть в
+    списках каналов, спрашиваем по очереди (каждый день своя седьмая часть — RECHECK), у тех, что нет, — каждый раз;
+    «не знаем» — остаётся. Канал не ответил (пустой список) — ::warning:: в логе; песни с ТВ его раздела, которых нет в
+    других списках, остаются как были, oEmbed спрашивает их тоже по очереди (раз в неделю): канал, которого больше нет,
+    виден через день-два (сборка откажется по пределу — запуск красный), а сбой одного дня не стоит тысяч вопросов oEmbed.
+    Песня, которой нет в списках, — на прежнем месте в каталоге (просмотры — как у соседей по каталогу на ТВ). Название
+    песни с ТВ сегодня не разобралось (пусто) — прежнее: строку без названия ТВ не показывает."""
     pub = pub or {}
     old, new, gone, seen, silent = collections.OrderedDict(), [], [], set(), set()
     ask = []                                          # [(песня, почему уйдёт, если oEmbed скажет «нельзя»)]
+
+    def week(vid):                                    # своя седьмая часть песен — сегодня
+        return zlib.crc32(vid.encode()) % RECHECK == day % RECHECK
     for name, kind, need, raw in chans:
         if not raw:
             silent.add(kind)
-            log('канал', name, 'не ответил — песни с ТВ раздела', kind, 'остаются как были')
+            log('::warning::Караоке: канал «%s» не ответил (пустой список) — песни с ТВ раздела %s остаются, oEmbed проверяет '
+                'их раз в неделю' % (name, kind))
             continue
         n = m = 0
         for e in raw:
@@ -428,9 +475,13 @@ def gather(chans, pub, emb=embeddable, day=0, log=print):
                 if not p:
                     gone.append((vid, 'не караоке по новым правилам: ' + tidy(title)[:80]))
                     continue
-                old[vid] = {'id': vid, 's': p[0], 'a': p[1], 'd': d, 'v': int(e.get('views') or 0),
-                            'c': (y['c'] or {kind}) | ({'ny'} if p[2] else set()), 'k': kind}
-                if zlib.crc32(vid.encode()) % RECHECK == day % RECHECK:
+                s, a, ny = p
+                if not s.strip():
+                    s, a = y['s'], y['a']
+                    ny = is_ny(s, a, kind, d, y['ny'])
+                old[vid] = {'id': vid, 's': s, 'a': a, 'd': d, 'v': int(e.get('views') or 0),
+                            'c': (y['c'] or {kind}) | ({'ny'} if ny else set()), 'k': kind}
+                if week(vid):
                     ask.append((old[vid], 'oEmbed (проверка раз в неделю): удалено или нельзя показывать'))
                 m += 1
                 continue
@@ -455,62 +506,104 @@ def gather(chans, pub, emb=embeddable, day=0, log=print):
                     'c': (y['c'] or {k}) | ({'ny'} if is_ny(y['s'], y['a'], k, y['d'], y['ny']) else set())}
         if k in silent:
             quiet += 1
+            if week(vid):
+                ask.append((old[vid], 'канал раздела не ответил, oEmbed (проверка раз в неделю): удалено или нельзя показывать'))
         else:
             miss += 1
             ask.append((old[vid], 'нет в списках каналов, oEmbed: удалено или нельзя показывать'))
     with concurrent.futures.ThreadPoolExecutor(16) as ex:
         ok = list(ex.map(lambda q: emb(q[0]['id']), ask))
+    # 403 — «нельзя», только если таких ответов мало: много — значит, YouTube не пускает нас, а не видео закрыто
+    forb = [x['id'] for (x, _), o in zip(ask, ok) if o == FORBID]
+    answered = sum(1 for o in ok if o is not None)
+    no403 = bool(forb) and len(forb) < FORBID_PART * answered
+    if forb:
+        log('oEmbed 403 (видео закрыто или YouTube не пускает нас):', len(forb), 'из', answered, 'ответов —',
+            'меньше %d%%: «нельзя»' % round(FORBID_PART * 100) if no403 else 'это много: «не знаем»',
+            '| первые 20:', ' '.join(forb[:20]))
+    unk = 0
     for (x, why), o in zip(ask, ok):
-        if o is False:
+        if o is False or (o == FORBID and no403):
             del old[x['id']]
-            gone.append((x['id'], why))
+            gone.append((x['id'], why + (' (403)' if o == FORBID else '')))
+        elif o is not True:
+            unk += 1
     log('песен с ТВ нет в списках каналов:', miss + quiet, '— из них канал не ответил:', quiet, '| oEmbed спросили:', len(ask),
-        '— нельзя показывать:', ok.count(False), '— не ответил:', ok.count(None))
-    return list(old.values()), new, gone, ok.count(None)
+        '— нельзя показывать:', len(ask) - unk - ok.count(True), '— не ответил:', unk)
+    return list(old.values()), new, gone, unk
 
 
-def guard(pub, gone):
-    """Сборка убирает с ТВ больше max(GONE_MIN, GONE_PART) песен или больше SEC_PART песен раздела — Refuse."""
+def guard(pub, gone, bad=(), allow=False, log=print):
+    """Сборка убирает с ТВ (gone и строки каталога, которые ТВ не показывает, — bad из read_pub) больше
+    max(GONE_MIN, GONE_PART) песен или больше SEC_PART песен раздела — Refuse. allow (ручной запуск с kar_allow_drop) —
+    только пишем в лог и убираем."""
     why = []
-    lim = max(GONE_MIN, int(len(pub) * GONE_PART))
-    if len(gone) > lim:
-        why.append('убрать %d песен — предел %d' % (len(gone), lim))
+    n = len(gone) + len(bad)
+    lim = max(GONE_MIN, int((len(pub) + len(bad)) * GONE_PART))
+    if n > lim:
+        why.append('убрать %d песен — предел %d' % (n, lim))
     for c in ('ru', 'world', 'uz', 'kids'):
-        had = sum(1 for y in pub.values() if c in y['c'])
-        lost = sum(1 for vid, _ in gone if c in pub[vid]['c'])
+        had = sum(1 for y in pub.values() if c in y['c']) + sum(1 for _, cs in bad if c in cs)
+        lost = sum(1 for vid, _ in gone if c in pub[vid]['c']) + sum(1 for _, cs in bad if c in cs)
         if lost > SEC_PART * had:
             why.append('%s: убрать %d из %d (больше %d%%)' % (c, lost, had, round(SEC_PART * 100)))
-    if why:
-        raise Refuse('сборка убрала бы с ТВ слишком много песен: ' + '; '.join(why))
+    if not why:
+        return
+    if allow:
+        log('::warning::Караоке: предел снят вручную (kar_allow_drop) — убираем с ТВ: ' + '; '.join(why))
+        return
+    raise TooMany('сборка убрала бы с ТВ слишком много песен: ' + '; '.join(why))
 
 
 def check(songs, emb=embeddable):
-    """Новые песни, которые точно можно показывать (oEmbed «да»). «Нельзя» или «не знаем» — проверяем запасную копию той же
-    песни (x['alt']) и ставим её. → (песни, «нельзя», «не знаем», сколько заменено другой копией)."""
+    """Новые песни, которые точно можно показывать (oEmbed «да»). «Нельзя» или «не знаем» (и 403) — проверяем запасную копию
+    той же песни (x['alt']) и ставим её. → (песни, «нельзя», «не знаем», сколько заменено другой копией, id с ответом 403)."""
     with concurrent.futures.ThreadPoolExecutor(16) as ex:
         ok = list(ex.map(lambda x: emb(x['id']), songs))
-    no, unk = ok.count(False), ok.count(None)
     alt = [i for i, o in enumerate(ok) if o is not True and songs[i].get('alt')]
     with concurrent.futures.ThreadPoolExecutor(16) as ex:
         ok2 = list(ex.map(lambda i: emb(songs[i]['alt']['id']), alt))
+    forb = [x['id'] for x, o in zip(songs, ok) if o == FORBID] + [songs[i]['alt']['id'] for i, o in zip(alt, ok2) if o == FORBID]
+    no, unk = ok.count(False), sum(1 for o in ok + ok2 if o is None or o == FORBID)
     for i, o in zip(alt, ok2):
         if o is True:
             songs[i], ok[i] = songs[i]['alt'], True
-    return [x for x, o in zip(songs, ok) if o is True], no, unk + ok2.count(None), ok2.count(True)
+    return [x for x, o in zip(songs, ok) if o is True], no, unk, ok2.count(True), forb
 
 
-def build(get_pub=published, get_list=yt_dlp, emb=embeddable, day=None, channels=CHANNELS, log=print):
-    """Каталог → (karaoke.json, убранные с ТВ [(id, почему)]). Refuse — каталог не собираем (published, guard)."""
-    pub = get_pub()
+def dumps(j):
+    return json.dumps(j, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+
+
+def assemble(songs):
+    """Песни → karaoke.json: по просмотрам; «Популярное» — POP самых просматриваемых, кроме детских и пародий."""
+    songs = sorted(songs, key=lambda x: -x['v'])
+    pop = set(x['id'] for x in songs[:POP] if x['k'] != 'kids' and not NOPOP.search(x['s'] + ' ' + x['a']))
+    cats = collections.OrderedDict((c, []) for c in ('ny', 'kids', 'pop', 'ru', 'world', 'uz'))
+    for i, x in enumerate(songs):
+        for c, l in cats.items():
+            if c in x['c'] or (c == 'pop' and x['id'] in pop):
+                l.append(i)
+    return {'b': time.strftime('%Y-%m-%d'), 's': [[x['id'], x['s'], x['a'], x['d']] for x in songs], 'c': dict(cats)}
+
+
+def build(get_pub=published, get_list=yt_dlp, emb=embeddable, day=None, channels=CHANNELS, log=print, allow=False,
+          max_songs=MAX_SONGS, max_bytes=MAX_BYTES):
+    """Каталог → (karaoke.json, убранные с ТВ [(id, почему)]). Refuse — каталог не собираем (published, guard; песен с ТВ
+    уже больше предела каталога). allow — снять предел убранных (guard). Новые песни — пока каталог не дошёл до предела
+    (max_songs песен, max_bytes байт): сначала новогодние, потом самые просматриваемые."""
+    pub, bad = get_pub() or ({}, [])
     if not pub:
         raise Refuse('каталога с ТВ нет')
     log('песен в каталоге на ТВ:', len(pub))
+    if bad:
+        log('строк каталога с ТВ без id видео или названия (ТВ их не показывает):', len(bad), '— считаем убранными с ТВ')
     day = time.gmtime().tm_wday if day is None else day
     chans = [(ch[1], ch[2], ch[4] if len(ch) > 4 else None, get_list(ch[0], ch[3])) for ch in channels]
     old, new, gone, unk = gather(chans, pub, emb, day, log)
     for vid, why in gone:
         log('убрано с ТВ:', vid, pub[vid]['s'], '—', pub[vid]['a'], '|', why)
-    guard(pub, gone)
+    guard(pub, gone, bad, allow, log)
     canon_artists(old + new)
     taken = collections.defaultdict(list)
     for y in old:
@@ -525,26 +618,39 @@ def build(get_pub=published, get_list=yt_dlp, emb=embeddable, day=None, channels
         part = sorted((x for x in old + new if x['k'] == kind), key=lambda x: -x['v'])[:lim]
         keep.update(x['id'] for x in part)
     keep.update(x['id'] for x in new if 'ny' in x['c'])
-    new, no, unk2, alt = check([x for x in new if x['id'] in keep], emb)
+    new, no, unk2, alt, forb = check([x for x in new if x['id'] in keep], emb)
     log('новых нельзя показывать в приложении или удалены:', no, '— oEmbed не ответил:', unk2,
         '— вместо них другая копия той же песни:', alt)
+    if forb:
+        log('новых: oEmbed 403 —', len(forb), '| первые 20:', ' '.join(forb[:20]))
     log('oEmbed не ответил всего:', unk + unk2, '(песни с ТВ с таким ответом остались, новые не добавлены)')
-    songs = old + new
-    log('песен с ТВ осталось', len(old), '— убрано', len(gone), '| новых', len(new))
-    songs.sort(key=lambda x: -x['v'])
-    for x in songs[:POP]:
-        if x['k'] != 'kids' and not NOPOP.search(x['s'] + ' ' + x['a']):
-            x['c'].add('pop')
-    pos = {x['id']: i for i, x in enumerate(songs)}
-    cats = {}
-    for c in ('ny', 'kids', 'pop', 'ru', 'world', 'uz'):
-        cats[c] = [pos[x['id']] for x in songs if c in x['c']]
-    return {'b': time.strftime('%Y-%m-%d'), 's': [[x['id'], x['s'], x['a'], x['d']] for x in songs], 'c': cats}, gone
+
+    def fits(j):
+        return len(j['s']) <= max_songs and len(dumps(j)) <= max_bytes
+    j = assemble(old)
+    if not fits(j):
+        raise Refuse('песен с ТВ уже больше предела каталога: %d песен, %d КБ (предел %d песен, %d КБ)'
+                     % (len(j['s']), len(dumps(j)) // 1024, max_songs, max_bytes // 1024))
+    # новые — пока каталог не дошёл до предела: сначала новогодние, потом самые просматриваемые
+    new.sort(key=lambda x: ('ny' not in x['c'], -x['v']))
+    k = len(new)
+    if not fits(assemble(old + new)):
+        lo, hi = 0, len(new)                          # old + new[:lo] влезает, old + new[:hi + 1] — нет
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if fits(assemble(old + new[:mid])):
+                lo = mid
+            else:
+                hi = mid - 1
+        k = lo
+        log('предел каталога (%d песен, %d КБ): новых добавили %d из %d' % (max_songs, max_bytes // 1024, k, len(new)))
+    log('песен с ТВ осталось', len(old), '— убрано', len(gone) + len(bad), '| новых', k)
+    return assemble(old + new[:k]), gone
 
 
 def finish(j, max_songs=MAX_SONGS, max_bytes=MAX_BYTES):
-    """karaoke.json → байты; больше max_songs песен или max_bytes — Refuse."""
-    data = json.dumps(j, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    """karaoke.json → байты; больше max_songs песен или max_bytes — Refuse (build уже не даёт до этого дойти)."""
+    data = dumps(j)
     if len(j['s']) > max_songs or len(data) > max_bytes:
         raise Refuse('каталог слишком большой: %d песен, %d КБ (предел %d песен, %d КБ)'
                      % (len(j['s']), len(data) // 1024, max_songs, max_bytes // 1024))
@@ -644,13 +750,15 @@ def self_test():
          {'id': 't', 's': 'Комбат', 'a': 'ЛЮБЭ', 'd': 200, 'v': 50, 'c': {'ru'}, 'k': 'ru'},
          {'id': 'w', 's': 'Скоро', 'a': 'ЛЮБЭ', 'd': 200, 'v': 30, 'c': {'ru'}, 'k': 'ru'},
          {'id': 'z', 's': 'Солдат', 'a': 'ЛЮБЭ', 'd': 200, 'v': 20, 'c': {'ru'}, 'k': 'ru'}]
-    u, no, unk, alt = check(dedupe(t), lambda vid: {'r': False, 'w': False, 'z': None}.get(vid, True))
-    assert [(x['id'], x['v']) for x in u] == [('s', 900), ('t', 50)] and (no, unk, alt) == (2, 1, 1)
+    u, no, unk, alt, forb = check(dedupe(t), lambda vid: {'r': False, 'w': False, 'z': None}.get(vid, True))
+    assert [(x['id'], x['v']) for x in u] == [('s', 900), ('t', 50)] and (no, unk, alt, forb) == (2, 1, 1, [])
+    u, no, unk, alt, forb = check(dedupe(t), lambda vid: {'r': FORBID, 's': FORBID, 'w': FORBID}.get(vid, True))
+    assert [x['id'] for x in u] == ['t', 'z'] and (no, unk, alt, forb) == (0, 3, 0, ['r', 'w', 's'])     # 403 — новую не добавляем
 
     # раунд 4. «й», «ё» одним знаком: иначе одна песня — две записи, а поиск ТВ не находит «пёсика»
     assert parse('Алсу - Зимнии\u0306 сон (Караоке)', 'ru') == ('Зимний сон', 'Алсу')
     assert key('Купи пе\u0308сика') == key('Купи пёсика') == 'купи песика'
-    assert read_pub({'s': [['abcdefghijk', 'Купи пе\u0308сика', 'Милана Хаметова', 120]], 'c': {'ru': [0]}})['abcdefghijk']['s'] == 'Купи пёсика'
+    assert read_pub({'s': [['abcdefghijk', 'Купи пе\u0308сика', 'Милана Хаметова', 120]], 'c': {'ru': [0]}})[0]['abcdefghijk']['s'] == 'Купи пёсика'
     t = [{'id': 'a', 's': 'Косте\u0308р', 'a': 'HENSY', 'd': 279, 'v': 9, 'c': {'ru'}, 'k': 'ru'},
          {'id': 'b', 's': 'Костёр', 'a': 'HENSY', 'd': 200, 'v': 5, 'c': {'ru'}, 'k': 'ru'}]
     assert [x['id'] for x in dedupe(t)] == ['a']
@@ -661,7 +769,7 @@ def self_test():
     assert song(e('Радуга и солнце есть у беса (из м/ф "Отель Хазбин") ● караоке | PIANO_KARAOKE'), 'ru', KARAOKE_WORD)['c'] == {'ru'}
     assert song(e('Отпусти и забудь (м/ф "Холодное сердце") ● караоке на пианино | PIANO_KARAOKE'), 'ru', KARAOKE_WORD)['c'] == {'ru', 'kids'}
     # известные новогодние без новогоднего слова и «снежинки» — новогодние; «5 минут», «Снежная Королева», «Зима в сердце» — нет;
-    # сборник длиннее 8 минут — не новогодний
+    # сборник длиннее 10 минут — не новогодний; песня Кукутиков на 9 минут — новогодняя
     for x, k in (('Три белых коня из кинофильма "Чародеи" (Караоке)', 'ru'), ('Л.Гурченко - Пять минут (Караоке)', 'ru'),
                  ('Эдуард Хиль - Потолок ледяной (Караоке)', 'ru'), ('Let It Snow! Let It Snow! Let It Snow! (Караоке)', 'ru'),
                  ('Кабы не было зимы (Караоке) из мультфильма "Зима в Простоквашино"', 'kids'),
@@ -670,8 +778,10 @@ def self_test():
         assert 'ny' in song(e(x), k)['c'], x
     for x in ('Rauf Faik - 5 минут (Караоке)', 'GOODY - Снежная Королева (Караоке)', 'Моя Мишель - Зима в сердце (Караоке)'):
         assert 'ny' not in song(e(x), 'ru')['c'], x
-    assert 'ny' not in song(e('Песни для новогоднего утренника (Караоке)', 505), 'kids')['c']
-    assert 'ny' in song(e('Песни для новогоднего утренника (Караоке)', 300), 'kids')['c']
+    assert 'ny' in song(e('Кукутики  - Новый год и Зверюшки  - караоке для детей - песенки для детей', 536), 'kids')['c']
+    assert 'ny' in song(e('Песни для новогоднего утренника (Караоке)', 505), 'kids')['c']
+    assert 'ny' not in song(e('CHRISTMAS CROONERS KARAOKE SONGS WITH LYRICS FEAT. ELVIS, DEAN MARTIN & MORE', 718), 'world')['c']
+    assert 'ny' not in song(e('Песни для новогоднего утренника (Караоке)', 601), 'kids')['c']
     # исполнитель с «Santa» — не новый год, ни в обычном виде, ни с перепутанными полями (Stingray); новая песня с перепутанными
     # полями в «Новогодние» по полю исполнителя не идёт, с «Traditional» в поле названия — идёт
     assert song(e("Santa Esmeralda - Don't Let Me Be Misunderstood (Karaoke Version)"), 'world')['c'] == {'world'}
@@ -730,8 +840,8 @@ def self_test():
          {'id': 'y', 's': 'Последний снег', 'a': '', 'd': 250, 'v': 1, 'c': {'kids'}, 'k': 'kids'}]
     assert [x['id'] for x in dedupe(t, taken)] == ['y']
 
-    # сборка целиком (build). Каталог с ТВ не скачался — не собираем; канал не ответил — его песни остаются, oEmbed не спрашиваем;
-    # песни с ТВ, кроме убранных, — в каталоге со своими разделами; убрать слишком много — не собираем; большой каталог — тоже
+    # сборка целиком (build). Каталог с ТВ не скачался — не собираем; канал не ответил — его песни остаются, oEmbed спрашивает
+    # их раз в неделю; песни с ТВ, кроме убранных, — в каталоге со своими разделами; убрать слишком много — не собираем
     def quiet(*a):
         return None
 
@@ -747,7 +857,7 @@ def self_test():
     J = {'s': [[x[0], x[1], x[2], 200] for x in rows], 'c': {'ru': [], 'kids': [], 'world': []}}
     for i, x in enumerate(rows):
         J['c'][x[3]].append(i)
-    P = read_pub(J)
+    P = read_pub(J)[0]
     CH = [('UCr', 'Калинка Караоке', 'ru', 100, KARAOKE_BR), ('UCk', 'Караоке для детей', 'kids', 100),
           ('UCw', 'Stingray Karaoke', 'world', 100)]
     KIND = {'UCr': 'ru', 'UCk': 'kids', 'UCw': 'world'}
@@ -772,68 +882,244 @@ def self_test():
     assert refused(lambda: build(get_pub=lambda: None, get_list=lists(), emb=lambda vid: True, channels=CH, log=quiet))
     w = 'w0000000003'
     day = zlib.crc32(w.encode()) % RECHECK
+    week = set(vid for vid in P if zlib.crc32(vid.encode()) % RECHECK == day)          # седьмая часть песен с ТВ на сегодня
+    assert w in week and 0 < len(week) < len(P) / 3 and any(vid.startswith('k') for vid in week)
     answers = {'r0000000020': False, 'r0000000030': None, w: False, 'n0000000001': None}
     asked = []
 
     def emb(vid):
         asked.append(vid)
         return answers.get(vid, True)
-    j, gone = build(get_pub=lambda: P, get_list=lists(hide=('r0000000010', 'r0000000020', 'r0000000030'), silent=('UCk',)),
-                    emb=emb, day=day, channels=CH, log=quiet)
+    hidden = {'r0000000010', 'r0000000020', 'r0000000030'}
+    j, gone = build(get_pub=lambda: (P, []), get_list=lists(hide=hidden, silent=('UCk',)), emb=emb, day=day, channels=CH, log=quiet)
     s, order = secs(j), [x[0] for x in j['s']]
     assert sorted(g[0] for g in gone) == ['r0000000020', w]                  # удалена; не видна при проверке раз в неделю
     assert all(s[vid] & {'ru', 'world', 'uz', 'kids'} == P[vid]['c'] for vid in P if vid not in ('r0000000020', w))
-    assert w in asked and not any(vid.startswith('k') for vid in asked)     # детский канал не ответил — его песни не спрашиваем
+    # есть в списках (и детские: канал не ответил) — только своя седьмая часть; нет в списках — каждый день
+    assert set(asked) & set(P) == week | hidden
     assert order.index('r0000000009') < order.index('r0000000010') < order.index('r0000000011')
     assert 'n0000000002' in s and 'n0000000001' not in s                   # oEmbed не ответил — новую песню не добавляем
     assert 'pop' not in s['r0000000000'] and 'pop' in s['r0000000001']    # пародия — не в «Популярном»
     asked[:] = []
-    j2, gone = build(get_pub=lambda: P, get_list=lists(silent=('UCr', 'UCk', 'UCw')), emb=emb, day=day, channels=CH, log=quiet)
-    assert not gone and not asked and sorted(x[0] for x in j2['s']) == sorted(P)
-    assert refused(lambda: build(get_pub=lambda: P, get_list=lists(hide=['r%010d' % i for i in range(40)]),
+    j2, gone = build(get_pub=lambda: (P, []), get_list=lists(silent=('UCr', 'UCk', 'UCw')), emb=emb, day=day, channels=CH, log=quiet)
+    assert set(asked) == week and sorted(g[0] for g in gone) == sorted(vid for vid in week if answers.get(vid) is False)
+    assert sorted(x[0] for x in j2['s']) == sorted(set(P) - set(g[0] for g in gone))
+    logs = []
+    build(get_pub=lambda: (P, []), get_list=lists(silent=('UCk',)), emb=lambda vid: True, day=day, channels=CH,
+          log=lambda *a: logs.append(' '.join(map(str, a))))
+    assert [x for x in logs if x.startswith('::warning::')] == [x for x in logs if 'Караоке для детей' in x] and \
+        len([x for x in logs if x.startswith('::warning::')]) == 1                # пустой список канала — ::warning:: в логе
+    assert refused(lambda: build(get_pub=lambda: (P, []), get_list=lists(hide=['r%010d' % i for i in range(40)]),
                                  emb=lambda vid: not vid.startswith('r'), day=day, channels=CH, log=quiet))
-    assert refused(lambda: build(get_pub=lambda: P, get_list=lists(hide=('w0000000001', 'w0000000002')),
+    assert refused(lambda: build(get_pub=lambda: (P, []), get_list=lists(hide=('w0000000001', 'w0000000002')),
                                  emb=lambda vid: vid not in ('w0000000001', 'w0000000002'), day=day, channels=CH, log=quiet))
+    # ручной запуск с kar_allow_drop: то же самое убирается, в логе ::warning::
+    logs, h40 = [], set('r%010d' % i for i in range(40))
+    j3, gone = build(get_pub=lambda: (P, []), get_list=lists(hide=h40), emb=lambda vid: vid not in h40, day=day, channels=CH,
+                     log=lambda *a: logs.append(' '.join(map(str, a))), allow=True)
+    assert set(g[0] for g in gone) == h40 and not h40 & set(x[0] for x in j3['s']) and any(x.startswith('::warning::') for x in logs)
+    assert refused(lambda: build(get_pub=lambda: (P, []), get_list=lists(hide=h40), emb=lambda vid: vid not in h40, day=day,
+                                 channels=CH, log=quiet))
     assert finish(j) and refused(lambda: finish(j, max_songs=10)) and refused(lambda: finish(j, max_bytes=1000))
-    # каталог с ТВ: raw — три попытки с паузами, потом jsDelivr; не скачался или мал — не собираем
-    big = {'s': [['x%010d' % i, 'Песня %d' % i, '', 200] for i in range(PUB_MIN)], 'c': {'ru': list(range(PUB_MIN))}}
-    calls, pauses = [], []
 
-    def get(url):
-        calls.append(url.split('/')[2])
-        if url == PUB_URLS[0]:
-            raise OSError('нет ответа')
-        return json.dumps(big).encode('utf-8')
-    assert len(published(get, pauses.append, quiet)) == PUB_MIN
-    assert calls == ['raw.githubusercontent.com'] * 3 + ['cdn.jsdelivr.net'] and pauses == [5, 15]
-    small = json.dumps({'s': big['s'][:10], 'c': {'ru': list(range(10))}}).encode('utf-8')
-    assert refused(lambda: published(lambda url: small, lambda sec: None, quiet))
+    # предел на весь каталог — и без предела раздела: 4 раздела по 250, убрать по 8 (3,2 % раздела) — 32 больше 30
+    G = dict(('%s%010d' % (c[0], i), {'c': {c}}) for c in ('ru', 'world', 'uz', 'kids') for i in range(250))
+    cut = [('%s%010d' % (c[0], i), '') for c in ('ru', 'world', 'uz', 'kids') for i in range(8)]
+    assert refused(lambda: guard(G, cut, log=quiet)) and not refused(lambda: guard(G, cut[:30], log=quiet))
+    # строки каталога, которые ТВ не показывает, — тоже убранные: и в общем пределе, и в пределе раздела
+    assert refused(lambda: guard(G, cut[:30], bad=[(5, {'kids'})], log=quiet))
+    assert refused(lambda: guard(G, [], bad=[(i, {'uz'}) for i in range(14)], log=quiet))
+    assert not refused(lambda: guard(G, [], bad=[(i, {'uz'}) for i in range(13)], log=quiet))
+    assert not refused(lambda: guard(G, cut, allow=True, log=quiet))
+    pub, bad = read_pub({'s': [['abcdefghijk', 'Песня', 'Кто', 200], ['abcdefghijl', '', 'Кто', 200], ['абвгдежзийк', 'Песня', '', 1],
+                               'мусор', ['abcdefghijm', 'Без длины'], ['abcdefghijn', 'Длина не число', None, 'x']],
+                         'c': {'ru': [0, 1, 2, 3, 4, 5], 'kids': [1], 'ny': [4]}})
+    assert sorted(pub) == ['abcdefghijk', 'abcdefghijm', 'abcdefghijn'] and bad == [(1, {'ru', 'kids'}), (2, {'ru'}), (3, {'ru'})]
+    assert (pub['abcdefghijm']['d'], pub['abcdefghijm']['ny'], pub['abcdefghijn']['d'], pub['abcdefghijn']['a']) == (0, True, 0, '')
 
-    def down(url):
-        raise OSError('нет сети')
-    assert refused(lambda: published(down, lambda sec: None, quiet))
+    # название песни с ТВ сегодня не разобралось (пусто) — остаётся прежнее (строку без названия ТВ не показывает); новая
+    # песня без названия — не песня
+    old = gather([('Party Tyme Karaoke', 'world', None, [v('ppppppppppp', '"" (Made Popular By X) [Karaoke Version]')])],
+                 ids({'ppppppppppp': p('Real Song', 'X', ['world'])}), emb=lambda vid: True, log=quiet)[0]
+    assert (old[0]['s'], old[0]['a'], old[0]['c']) == ('Real Song', 'X', {'world'})
+    assert song(e('"" (Made Popular By X) [Karaoke Version]'), 'world') is None
+
+    # 403: таких ответов меньше 1 % — «нельзя» (песня уходит), больше — «не знаем» (YouTube не пускает нас: остаётся)
+    def q403(n):
+        logs = []
+        r = gather([('Калинка Караоке', 'ru', KARAOKE_BR, [v('zzzzzzzzzzz', 'Кто - Песня (Караоке)')])],
+                   ids(dict(('q%010d' % i, p('Песня %d' % i, 'Кто', ['ru'])) for i in range(150))),
+                   emb=lambda vid: FORBID if vid < 'q%010d' % n else True, log=lambda *a: logs.append(' '.join(map(str, a))))
+        return r, logs
+    (old, new, gone, unk), logs = q403(1)
+    assert [g[0] for g in gone] == ['q0000000000'] and unk == 0 and any('403' in x and 'q0000000000' in x for x in logs)
+    (old, new, gone, unk), logs = q403(2)
+    assert not gone and unk == 2 and len(old) == 150 and any('403' in x and 'q0000000001' in x for x in logs)
+
+    # oEmbed: 401/404 — «нельзя» сразу; 403 на все три попытки — FORBID; 429, 5xx, сеть — «не знаем»; паузы между попытками
+    import io
+
+    def opener(*codes):
+        it = iter(codes)
+
+        def f(req):
+            c = next(it)
+            if c == 200:
+                return io.BytesIO(b'{}')
+            if c == 'net':
+                raise OSError('timed out')
+            raise urllib.error.HTTPError(req.full_url, c, 'x', {}, None)
+        return f
+    for codes, want in (((401,), False), ((404,), False), ((403, 403, 403), FORBID), ((429, 429, 429), None),
+                        ((500, 503, 502), None), (('net', 'net', 'net'), None), ((429, 'net', 200), True),
+                        ((403, 429, 403), None), ((403, 404), False), ((200,), True)):
+        pauses = []
+        assert embeddable('abcdefghijk', opener(*codes), pauses.append) is want, codes
+        assert pauses == [5, 8][:len(codes) - 1], codes
+
+    # предел каталога: песни с ТВ — все, новые — пока не дошли до предела (сначала новогодние, потом по просмотрам); песен с
+    # ТВ уже больше предела — не собираем
+    def lists3(cid, n):
+        return lists()(cid, n) + ([v('n0000000003', 'Новый - Новогодняя (Караоке)', 200, 1)] if cid == 'UCr' else [])
+
+    def cap(**kw):
+        return build(get_pub=lambda: (P, []), get_list=lists3, emb=lambda vid: True, day=day, channels=CH, log=quiet, **kw)[0]
+    added = lambda j: sorted(set(x[0] for x in j['s']) - set(P))
+    assert added(cap()) == ['n0000000001', 'n0000000002', 'n0000000003']
+    assert added(cap(max_songs=len(P) + 2)) == ['n0000000001', 'n0000000003'] and added(cap(max_songs=len(P))) == []
+    nb = len(dumps(cap(max_songs=len(P))))
+    assert added(cap(max_bytes=nb + 100)) == ['n0000000003'] and added(cap(max_bytes=nb)) == []
+    assert refused(lambda: cap(max_songs=len(P) - 1)) and refused(lambda: cap(max_bytes=nb - 1))
+
+    # каталог с ТВ: копия из ветки ny-data (workflow, KAR_PUB) — только она, без сети; без неё — raw, три попытки с паузами
+    # (jsDelivr не спрашиваем); не прочитан или мал — не собираем
+    import contextlib
+    import shutil
+    import tempfile
+    tmp = tempfile.mkdtemp()
+    try:
+        big = {'s': [['x%010d' % i, 'Песня %d' % i, '', 200] for i in range(PUB_MIN)], 'c': {'ru': list(range(PUB_MIN))}}
+        f = os.path.join(tmp, 'pub.json')
+        with open(f, 'wb') as fh:
+            fh.write(json.dumps(big).encode('utf-8'))
+        net = []
+
+        def nonet(url):
+            net.append(url)
+            raise OSError('сеть не нужна')
+        assert len(published(f, nonet, lambda sec: None, quiet)[0]) == PUB_MIN and not net
+        assert refused(lambda: published(os.path.join(tmp, 'нет.json'), nonet, lambda sec: None, quiet)) and not net
+        for data in (json.dumps({'s': big['s'][:10], 'c': {'ru': list(range(10))}}), '{"s": [', ''):
+            with open(os.path.join(tmp, 'bad.json'), 'w', encoding='utf-8') as fh:
+                fh.write(data)
+            assert refused(lambda: published(os.path.join(tmp, 'bad.json'), nonet, lambda sec: None, quiet)) and not net
+        pauses = []
+        assert refused(lambda: published(None, nonet, pauses.append, quiet))
+        assert net == [PUB_URL] * 3 and pauses == [5, 15]
+        assert len(published(None, lambda url: json.dumps(big).encode('utf-8'), lambda sec: None, quiet)[0]) == PUB_MIN
+
+        # main: отказ — выход 2, karaoke.json нет, причина — в KAR_MARK (последний шаг workflow красит запуск в красный) и в
+        # сводке запуска; KAR_ALLOW_DROP=true — снять предел убранных
+        out = os.path.join(tmp, 'out')
+        os.makedirs(out)
+        res = os.path.join(out, 'karaoke.json')
+        with open(res, 'w') as fh:
+            fh.write('{}')
+        env = {'KAR_PUB': f, 'KAR_MARK': os.path.join(tmp, 'mark.txt'), 'GITHUB_STEP_SUMMARY': os.path.join(tmp, 'sum.md')}
+
+        def no(**kw):
+            raise TooMany('проверка отказа')
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                main([out], env, no)
+            raise AssertionError('main не вышел с кодом 2')
+        except SystemExit as x:
+            assert x.code == 2
+        assert not os.path.exists(res)
+        with open(env['KAR_MARK'], encoding='utf-8') as fh:
+            assert 'проверка отказа' in fh.read()
+        with open(env['GITHUB_STEP_SUMMARY'], encoding='utf-8') as fh:
+            text = fh.read()
+        assert 'проверка отказа' in text and 'kar_allow_drop' in text
+
+        def no2(**kw):
+            raise Refuse('каталог с ТВ не прочитан')
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                main([out], dict(env, GITHUB_STEP_SUMMARY=os.path.join(tmp, 'sum2.md')), no2)
+            raise AssertionError('main не вышел с кодом 2')
+        except SystemExit as x:
+            assert x.code == 2
+        with open(os.path.join(tmp, 'sum2.md'), encoding='utf-8') as fh:
+            text = fh.read()
+        assert 'не прочитан' in text and 'kar_allow_drop' not in text         # галочка снимает только предел убранных
+        got = {}
+
+        def yes(get_pub, allow):
+            got['allow'], got['pub'] = allow, len(get_pub()[0])
+            return j, [('r0000000020', 'проверка')]
+        with contextlib.redirect_stdout(io.StringIO()):
+            main([out], dict(env, KAR_ALLOW_DROP='true'), yes)
+        assert got == {'allow': True, 'pub': PUB_MIN} and os.path.exists(res) and not os.path.exists(env['KAR_MARK'])
+        with open(res, 'rb') as fh:
+            assert fh.read() == dumps(j)
+        with contextlib.redirect_stdout(io.StringIO()):
+            main([out], env, yes)
+        assert got['allow'] is False
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     print('self-test OK')
 
 
-def main():
-    if '--self-test' in sys.argv:
+def summary(env, text):
+    """Сводка запуска GitHub Actions ($GITHUB_STEP_SUMMARY): её видно на странице запуска."""
+    p = env.get('GITHUB_STEP_SUMMARY')
+    if p:
+        try:
+            with open(p, 'a', encoding='utf-8') as f:
+                f.write(text + '\n')
+        except OSError as e:
+            print('сводка запуска не записана:', e)
+
+
+def main(argv=None, env=None, make=None):
+    """argv, env, make (вместо build) — для self-test."""
+    argv = sys.argv[1:] if argv is None else argv
+    env = os.environ if env is None else env
+    if '--self-test' in argv:
         return self_test()
-    out = sys.argv[1] if len(sys.argv) > 1 else 'out'
+    out = argv[0] if argv else 'out'
     os.makedirs(out, exist_ok=True)
     path = os.path.join(out, 'karaoke.json')
+    mark = env.get('KAR_MARK')
+    if mark and os.path.exists(mark):
+        os.remove(mark)
+    allow = (env.get('KAR_ALLOW_DROP') or '').strip().lower() in ('1', 'true', 'yes')
     try:
-        j, gone = build()
+        j, gone = (make or build)(get_pub=lambda: published(env.get('KAR_PUB') or None), allow=allow)
         data = finish(j)
     except Refuse as e:
-        # karaoke.json нет — workflow (ny-build.yml, «Check karaoke») кладёт вчерашний каталог
+        # karaoke.json нет — workflow (ny-build.yml, «Check karaoke») кладёт вчерашний каталог, последний шаг по KAR_MARK
+        # красит запуск в красный: GitHub пишет владельцу
         print('КАТАЛОГ НЕ СОБРАН:', e, '— остаётся вчерашний')
         if os.path.exists(path):
             os.remove(path)
+        if mark:
+            with open(mark, 'w', encoding='utf-8') as f:
+                f.write(str(e) + '\n')
+        summary(env, '### Караоке: каталог не собран, на ТВ остаётся вчерашний\n\n%s' % e + (
+            '\n\nКакие песни ушли бы — в логе шага «Build karaoke» (строки «убрано с ТВ»). Если их правда надо убрать (канал '
+            'удалил или закрыл видео), запустите workflow ny-build вручную с галочкой kar_allow_drop.' if isinstance(e, TooMany) else ''))
         sys.exit(2)
     with open(path + '.tmp', 'wb') as f:
         f.write(data)
     os.replace(path + '.tmp', path)
-    print('итог: песен', len(j['s']), '— %d байт (%.1f КБ)' % (len(data), len(data) / 1024.0), {k: len(v) for k, v in j['c'].items()})
+    cats = {k: len(v) for k, v in j['c'].items()}
+    print('итог: песен', len(j['s']), '— %d байт (%.1f КБ)' % (len(data), len(data) / 1024.0), cats)
+    summary(env, '### Караоке: %d песен, %.1f КБ\n\n%s\n\nУбрано с ТВ: %d%s%s' % (
+        len(j['s']), len(data) / 1024.0, ', '.join('%s %d' % kv for kv in cats.items()), len(gone),
+        ' (предел снят вручную: kar_allow_drop)' if allow else '',
+        ''.join('\n- `%s` %s' % g for g in gone[:30]) + ('\n- …' if len(gone) > 30 else '')))
 
 
 if __name__ == '__main__':
