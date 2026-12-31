@@ -15,45 +15,52 @@
     function kar() { return S.kar || (S.kar = { d: null, wait: [], playing: null, now: '', hooked: false }); }
     function karUrls() { var o = []; for (var i = 0; i < NY_URLS.length; i++) o.push(NY_URLS[i].replace(/ny\.json$/, 'karaoke.json')); return o; }
     function karOk(d) { return !!d && isArr(d.s) && !!d.c && typeof d.c === 'object'; }
-    /* Вид каталога (ревью каталога 2026-12-31): с этой версии каталог больше и другой («Калинка» целиком). Метки bs_kar_v нет —
-     * каталог из памяти ТВ, даже несегодняшний, считаем вчерашним: сразу на экран, свежий — в фоне; пришёл и записан — метка.
-     * Свежий не пришёл — в этот запуск больше не просим (повторное ревью tests-7: раньше снова через 10 мин), а работаем с тем, что
-     * есть; при следующем запуске — снова. */
-    var KAR_VER_KEY = 'bs_kar_v', KAR_VER = '2';
+    /* Каталог в памяти ТВ и свежий (ревью каталога 2026-12-31 и повторные). С этой версии каталог больше и другой («Калинка»
+     * целиком): метки bs_kar_v нет — каталог из памяти ТВ, даже несегодняшний, считаем вчерашним: сразу на экран, свежий — в фоне;
+     * пришёл и записан — метка. Свежий не пришёл — работаем с тем, что есть, и просим снова не раньше чем через 10 мин (каталога в
+     * памяти ТВ нет — при следующем открытии сразу). Гость добавил песню, которой у ТВ нет (страница телефона берёт karaoke.json
+     * сама, а утром каталог собирают заново), — каталог заново сразу, не чаще раза в минуту; песня ждёт его (karGuestPend). */
+    var KAR_VER_KEY = 'bs_kar_v', KAR_VER = '2', KAR_RETRY = 600000, KAR_RF_MS = 60000, KAR_PEND = 10;
+    /** Каталог из localStorage ({t, d}) или null. */
+    function karCached() { var c = null; try { c = JSON.parse(lsGet(KAR_KEY) || 'null'); } catch (e) { c = null; } return c && karOk(c.d) ? c : null; }
     /** Каталог: из памяти (сутки) или по адресам по очереди; cb(каталог или null) — ровно один раз. Сеть не ответила —
      *  вчерашний каталог лучше пустого. Свежий пришёл в фоне, а экран открыт со вчерашним, — экран берёт свежий (swap). */
     function karData(cb) {
-        var K = kar(), c = null, ver = lsGet(KAR_VER_KEY) === KAR_VER;
+        var K = kar(), c, ver;
         if (K.d && Date.now() - K.d.t < NY_TTL) return cb(K.d.d);
-        try { c = JSON.parse(lsGet(KAR_KEY) || 'null'); } catch (e) { c = null; }
-        if (c && !karOk(c.d)) c = null;
+        c = karCached(); ver = lsGet(KAR_VER_KEY) === KAR_VER;
         if (c && ver && Date.now() - (+c.t || 0) < NY_TTL && Date.now() >= (+c.t || 0)) { K.d = { t: +c.t, d: karPrep(c.d) }; return cb(K.d.d); }
-        if (c && K.fail) { K.d = { t: Date.now(), d: karPrep(c.d) }; return cb(K.d.d); }   // свежий в этот запуск не пришёл — до перезапуска не просим
         if (c) {                                               // вчерашний каталог — сразу на экран, свежий — тихо в фоне (ревью 2.4.47:
-            K.d = { t: Date.now() - NY_TTL + 600000, d: karPrep(c.d) };   // без этого при плохой сети 4 адреса × 12 с пустого экрана)
+            K.d = { t: Date.now() - NY_TTL + KAR_RETRY, d: karPrep(c.d) };   // без этого при плохой сети 4 адреса × 12 с пустого экрана)
             cb(K.d.d); cb = null;
         }
         if (cb) K.wait.push(cb);
+        karFetch(c, false);
+    }
+    /** Свежий каталог по адресам по очереди. c — каталог из памяти ТВ (свежий не пришёл — остаётся он, снова — через 10 мин);
+     *  quiet — по просьбе гостя (karRefresh): каталог в памяти страницы и так свежий — не пришёл, его не трогаем. */
+    function karFetch(c, quiet) {
+        var K = kar(), urls = karUrls(), fin, go;
         if (K.load) return;
         K.load = true;
-        var urls = karUrls();
-        var fin = function (d) {
+        fin = function (d) {
             var l = K.wait, i; K.wait = []; K.load = false;
             if (d) {
                 if (karStore(d, c)) lsSet(KAR_VER_KEY, KAR_VER);   // метка: свежий в памяти ТВ — разовое обновление сделано
                 else karDel(KAR_VER_KEY);                          // не поместился: прежний остался вчерашним — при запуске сразу он, свежий — в фоне
                 K.d = { t: Date.now(), d: karPrep(d) };
-            } else {
-                K.fail = true;                                     // одна попытка за запуск
-                if (c) K.d = { t: Date.now(), d: karPrep(c.d) };
+            } else if (c && !quiet) {                              // снова — не раньше чем через 10 мин (повторное ревью new-2: не «до перезапуска»)
+                if (K.d) K.d.t = Date.now() - NY_TTL + KAR_RETRY; else K.d = { t: Date.now() - NY_TTL + KAR_RETRY, d: karPrep(c.d) };
             }
             for (i = 0; i < l.length; i++) { try { l[i](K.d ? K.d.d : null); } catch (e) { log('караоке', e && e.message); } }
             if (d && K.screen && K.screen.swap) { try { K.screen.swap(K.d.d); } catch (e) { log('караоке', e && e.message); } }
+            karGuestPend(!!d);
         };
-        var go = function (i) {
+        go = function (i) {
             if (i >= urls.length) return fin(null);
-            var x = new XMLHttpRequest(), done = false, end = function (d) { if (done) return; done = true; clearTimeout(t); if (d) fin(d); else go(i + 1); };
-            var t = setTimeout(function () { try { x.abort(); } catch (e) {} end(null); }, NET_MS * 2);
+            var x = null, t = 0, done = false, end = function (d) { if (done) return; done = true; clearTimeout(t); if (d) fin(d); else go(i + 1); };
+            try { x = new XMLHttpRequest(); } catch (e) { return end(null); }
+            t = setTimeout(function () { try { x.abort(); } catch (e) {} end(null); }, NET_MS * 2);
             try {
                 x.open('GET', urls[i], true);
                 x.onreadystatechange = function () {
@@ -66,6 +73,18 @@
             } catch (e) { end(null); }
         };
         go(0);
+    }
+    /** Каталог заново по просьбе гостя (его песни у ТВ нет): сразу, но не чаще раза в минуту — тогда по таймеру; каталог уже в
+     *  пути — его и дождёмся (fin разберёт ждущие песни). */
+    function karRefresh() {
+        var K = kar(), w = (K.rfAt || 0) + KAR_RF_MS - Date.now();
+        if (K.load) return;
+        if (w > 0) {
+            if (!K.rfT) K.rfT = setTimeout(function () { K.rfT = 0; if (K.gp && K.gp.length && !K.load) { K.rfAt = Date.now(); karFetch(karCached(), true); } }, w);
+            return;
+        }
+        K.rfAt = Date.now();
+        karFetch(karCached(), true);
     }
     function karDel(k) { try { window.localStorage.removeItem(k); } catch (e) {} }
     /** Каталог в localStorage; true — записан. Не поместился (≈0,7 МБ в UTF-16; ревью каталога tv-4, повторное logic-2) — прежний
@@ -180,7 +199,7 @@
         return o;
     }
     /** Песни каталога d по запросу q (flt — язык или 'all'). Слово «как набрано» — с начала слова песни («любэ» — не «Голубев»;
-     *  слово со знаками — и до его конца),
+     *  слово со знаками — и до его конца, а с начала — похожее: «a-h» на пути к «a-ha»),
      *  «похоже» — по основе слова («моря» = «море») или, у слова со знаками, по частям. Порядок: больше слов совпало, потом —
      *  больше как набраны; внутри — как в каталоге (популярные выше). {l: номера песен (до KAR_FIND_MAX), all: со всеми словами,
      *  ex: со всеми словами как набраны (они в l первыми), part: с частью слов}. */
@@ -195,6 +214,7 @@
                 T = W[j];
                 if (g.indexOf(T.e) >= 0) { m++; e++; continue; }
                 if (T.one) { if (T.s[0] && w.indexOf(T.s[0]) >= 0) m++; continue; }
+                if (g.indexOf(T.x) >= 0) { m++; continue; }      // слово со знаками ещё набирают («a-h», «кар-мэ») — похожее (повторное ревью new-4)
                 ok = T.p.length > 0;
                 for (k = 0; ok && k < T.p.length; k++) ok = g.indexOf(T.p[k]) >= 0 || (!!T.s[k] && w.indexOf(T.s[k]) >= 0);
                 if (ok) m++;
@@ -362,10 +382,11 @@
 
     /* --- играть: плейлист Lampa из песен по id; песня началась — из очереди её убираем, в «Пели недавно» кладём --- */
     function karItem(d, id) { var x = d.s[d.by[id]]; return x ? { title: x.s + (x.a ? ' — ' + x.a : ''), url: nyYt(id), youtube: true, bs_kar: id } : null; }
-    function karPlay(d, ids) {
+    /** alt — ещё каталог, где искать песню (экран со вчерашним каталогом, а очередь — уже по свежему: повторное ревью new-1). */
+    function karPlay(d, ids, alt) {
         var K = kar(), list = [], i, it;
         if (!d) return;
-        for (i = 0; i < ids.length; i++) { it = karItem(d, ids[i]); if (it) list.push(it); }
+        for (i = 0; i < ids.length; i++) { it = karItem(d, ids[i]) || (alt ? karItem(alt, ids[i]) : null); if (it) list.push(it); }
         if (!list.length) return;
         karWarmOff();
         karHook();
@@ -521,23 +542,43 @@
      *  Ревью 2.4.50: id — только строка (массив ["id"] проходил проверки приведением типа); на ТВ свой лимит — 10 песен
      *  в минуту на комнату (лимит страницы обходится curl); текст уведомления экранируем (Noty вставляет HTML). */
     function karGuestMsg(text) {
-        var K = kar(), d = K.d && K.d.d, m = null, q, w, n, x, now = Date.now(), gs = karGs();
+        var K = kar(), d = K.d && K.d.d, m = null, q, n, now = Date.now(), gs = karGs(), p, i, has;
         gs.why = '';                                           // 'full' / 'rate' — не взяли сейчас, но можно позже (опрос службы повторит)
         try { m = JSON.parse(String(text || '')); } catch (e) { return false; }
-        if (!m || m.k !== 'kar1' || typeof m.id !== 'string' || !KAR_ID.test(m.id) || !d || !d.by.hasOwnProperty(m.id)) return false;
+        if (!m || m.k !== 'kar1' || typeof m.id !== 'string' || !KAR_ID.test(m.id) || !d) return false;
         q = karIds(KAR_Q);
         if (q.indexOf(m.id) >= 0 || m.id === K.now) return false;
         if (q.length >= 100) { gs.why = 'full'; return false; }
+        has = d.by.hasOwnProperty(m.id);
+        p = K.gp || (K.gp = []);
+        if (!has) {                                            // песни у ТВ нет (повторное ревью new-2): ждёт свежего каталога, без повторов, до 10
+            for (i = 0; i < p.length; i++) if (p[i].id === m.id) return false;
+            if (p.length >= KAR_PEND) { gs.why = 'full'; return false; }
+        }
         gs.rate = (gs.rate || []).filter(function (t) { return now - t < 60000; });
         if (gs.rate.length >= 10) { gs.why = 'rate'; return false; }
-        gs.rate.push(now);
+        gs.rate.push(now);                                     // и ждущая — в счёт 10 песен в минуту
         n = typeof m.n === 'string' ? m.n.replace(/[\u0000-\u001f\u007f<>&"]/g, '').replace(/^\s+|\s+$/g, '').slice(0, 20) : '';
-        q.push(m.id); karSave(KAR_Q, q);
-        karWhoSet(m.id, n);
-        x = d.s[d.by[m.id]];
+        if (!has) { p.push({ id: m.id, n: n }); karRefresh(); return false; }
+        return karGuestPut(m.id, n);
+    }
+    /** Песня гостя — в конец очереди, с его именем и сообщением; true — встала. Перерисовка — одна на пачку (karGuestDone). */
+    function karGuestPut(id, n) {
+        var K = kar(), d = K.d && K.d.d, q = karIds(KAR_Q), x = d && d.by.hasOwnProperty(id) ? d.s[d.by[id]] : null;
+        if (!x || q.indexOf(id) >= 0 || id === K.now || q.length >= 100) return false;
+        q.push(id); karSave(KAR_Q, q);
+        karWhoSet(id, n);
         try { Lampa.Noty.show(karEsc('📱 ' + (n || 'Гость') + ': ' + x.s + ' — в очереди')); } catch (e) {}
-        gs.dirty = true;
+        karGs().dirty = true;
         return true;
+    }
+    /** Свежий каталог пришёл (ok) или нет: ждавшие песни гостей, которые теперь есть, — в очередь; остальные забываем. */
+    function karGuestPend(ok) {
+        var K = kar(), p = K.gp || [], i, n = 0;
+        if (!p.length) return;
+        K.gp = [];
+        for (i = 0; ok && i < p.length; i++) if (karGuestPut(p[i].id, p[i].n)) n++;
+        if (n) karGuestDone();
     }
     /** Кто добавил: имя гостя у песни; '' — убрать (хозяин сам поставил или убрал). Храним только для песен в очереди и «сейчас». */
     function karWhoSet(id, n) {
@@ -936,12 +977,18 @@
         this.swap = function (nd) {
             if (dead || !d || !nd || nd === d || (nd.b === d.b && nd.n === d.n)) return;
             nextD = nd;
-            if (area === 'rows' || area === 'abc' || artist) return;
+            if (area === 'rows' || area === 'abc' || artist) { self.paintQueue(); return; }   // список под пультом не меняем, очередь — уже по свежему
             var b = { at: at, off: off, key: rowKey(list[at]) };
             setCat(cat, true);
             restoreAt(b);
             paintRows(); paint();
         };
+        /** Песня очереди по id (повторное ревью new-1): свежий каталог ждёт, пока пульт уйдёт из списка (nextD), а очередь, её меню и
+         *  «▶ Петь» — уже по нему (гость добавил песню, которой во вчерашнем нет); нет в свежем — из каталога экрана. */
+        function qSong(id) {
+            var c = nextD && nextD.by.hasOwnProperty(id) ? nextD : d;
+            return id && c && c.by.hasOwnProperty(id) ? c.s[c.by[id]] : null;
+        }
         /** Строка списка — ключом, который не меняется со сменой каталога (повторное ревью logic-1): песня — по id, исполнитель — по имени. */
         function rowKey(v) {
             if (typeof v === 'number') return d && d.s[v] ? 's' + d.s[v].id : '';
@@ -1214,7 +1261,7 @@
         function qTxt(el, on, t) { flipCls(el, 'hide', !on); if (on && el.textContent !== t) el.textContent = t; }
         this.paintQueue = function () {
             if (dead) return;
-            var q = karIds(KAR_Q), i, x, now = K.now && d && d.by.hasOwnProperty(K.now) ? d.s[d.by[K.now]] : null, sz = karSz(), max = now ? KAR_QNOW[sz] : KAR_QN[sz], who = karWho();
+            var q = karIds(KAR_Q), i, x, now = K.now ? qSong(K.now) : null, sz = karSz(), max = now ? KAR_QNOW[sz] : KAR_QN[sz], who = karWho();
             if (!qs) qs = qMake();
             if (qAt > q.length - 1) qAt = Math.max(0, q.length - 1);
             if (qAt < qOff) qOff = qAt; else if (qAt >= qOff + max) qOff = qAt - max + 1;
@@ -1225,7 +1272,7 @@
             flipCls(qCnt, 'hide', !q.length);
             flipCls(qs.l1, 'hide', !now); qSet(qs.now, now, now && who[now.id]);
             qTxt(qs.l2, !!d && q.length > 0, qOff ? '↑ ещё ' + qOff : now ? 'Дальше' : 'Споём');
-            for (i = 0; i < 4; i++) { x = d && i < max && qOff + i < q.length && d.by.hasOwnProperty(q[qOff + i]) ? d.s[d.by[q[qOff + i]]] : null; qSet(qs.it[i], x, x && who[x.id]); }
+            for (i = 0; i < 4; i++) { x = d && i < max && qOff + i < q.length ? qSong(q[qOff + i]) : null; qSet(qs.it[i], x, x && who[x.id]); }
             qTxt(qs.more, !!d && q.length > qOff + max, 'и ещё ' + karSongs(q.length - qOff - max));
             flipCls(qs.empty, 'hide', !d || q.length > 0 || !!now);
             marks(q);
@@ -1385,7 +1432,7 @@
         function toQueue() { if (karIds(KAR_Q).length) { area = 'q'; qAt = 0; self.paintQueue(); } else { area = 'btns'; btnAt = 1; } }
         /** Песня очереди: ОК или удержание — меню (владелец 2026-12-11: «управление очередью»). */
         function qMenu() {
-            var q = karIds(KAR_Q), id = q[qAt], x = id && d && d.by.hasOwnProperty(id) ? d.s[d.by[id]] : null;
+            var q = karIds(KAR_Q), id = q[qAt], x = qSong(id);
             if (!x) return;
             var items = [];
             if (qAt > 0) items.push({ title: '⤒ Петь следующей', v: 'first' }, { title: '↑ Выше', v: 'up' });
@@ -1427,7 +1474,7 @@
             if (first && srch) karQsAdd();
             if (first) { if (q.indexOf(first) >= 0) q.splice(q.indexOf(first), 1); q.unshift(first); karSave(KAR_Q, q); }
             if (!q.length) { try { Lampa.Noty.show('Очередь пуста: ОК на песне добавляет её'); } catch (e) {} return; }
-            karPlay(d, q);
+            karPlay(nextD || d, q, nextD ? d : null);                // очередь — по свежему каталогу, если он ждёт ухода пульта из списка
         }
         function enter() {
             if (area === 'search') return kOpen();
