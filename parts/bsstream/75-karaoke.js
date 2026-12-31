@@ -16,8 +16,9 @@
     function karUrls() { var o = []; for (var i = 0; i < NY_URLS.length; i++) o.push(NY_URLS[i].replace(/ny\.json$/, 'karaoke.json')); return o; }
     function karOk(d) { return !!d && isArr(d.s) && !!d.c && typeof d.c === 'object'; }
     /* Вид каталога (ревью каталога 2026-12-31): с этой версии каталог больше и другой («Калинка» целиком). Метки bs_kar_v нет —
-     * каталог из памяти ТВ, даже несегодняшний, считаем вчерашним: сразу на экран, свежий — в фоне; пришёл — метка. Сеть не
-     * ответила — метки нет: попробуем при следующем запуске (в этом — не раньше чем через 10 мин, как с вчерашним каталогом). */
+     * каталог из памяти ТВ, даже несегодняшний, считаем вчерашним: сразу на экран, свежий — в фоне; пришёл и записан — метка.
+     * Свежий не пришёл — в этот запуск больше не просим (повторное ревью tests-7: раньше снова через 10 мин), а работаем с тем, что
+     * есть; при следующем запуске — снова. */
     var KAR_VER_KEY = 'bs_kar_v', KAR_VER = '2';
     /** Каталог: из памяти (сутки) или по адресам по очереди; cb(каталог или null) — ровно один раз. Сеть не ответила —
      *  вчерашний каталог лучше пустого. Свежий пришёл в фоне, а экран открыт со вчерашним, — экран берёт свежий (swap). */
@@ -27,6 +28,7 @@
         try { c = JSON.parse(lsGet(KAR_KEY) || 'null'); } catch (e) { c = null; }
         if (c && !karOk(c.d)) c = null;
         if (c && ver && Date.now() - (+c.t || 0) < NY_TTL && Date.now() >= (+c.t || 0)) { K.d = { t: +c.t, d: karPrep(c.d) }; return cb(K.d.d); }
+        if (c && K.fail) { K.d = { t: Date.now(), d: karPrep(c.d) }; return cb(K.d.d); }   // свежий в этот запуск не пришёл — до перезапуска не просим
         if (c) {                                               // вчерашний каталог — сразу на экран, свежий — тихо в фоне (ревью 2.4.47:
             K.d = { t: Date.now() - NY_TTL + 600000, d: karPrep(c.d) };   // без этого при плохой сети 4 адреса × 12 с пустого экрана)
             cb(K.d.d); cb = null;
@@ -37,8 +39,14 @@
         var urls = karUrls();
         var fin = function (d) {
             var l = K.wait, i; K.wait = []; K.load = false;
-            if (d) { lsSet(KAR_VER_KEY, KAR_VER); karStore(d); K.d = { t: Date.now(), d: karPrep(d) }; }   // метка: разовое обновление сделано
-            else if (c) K.d = { t: Date.now() - NY_TTL + 600000, d: karPrep(c.d) };   // через 10 мин попробуем снова
+            if (d) {
+                if (karStore(d, c)) lsSet(KAR_VER_KEY, KAR_VER);   // метка: свежий в памяти ТВ — разовое обновление сделано
+                else karDel(KAR_VER_KEY);                          // не поместился: прежний остался вчерашним — при запуске сразу он, свежий — в фоне
+                K.d = { t: Date.now(), d: karPrep(d) };
+            } else {
+                K.fail = true;                                     // одна попытка за запуск
+                if (c) K.d = { t: Date.now(), d: karPrep(c.d) };
+            }
             for (i = 0; i < l.length; i++) { try { l[i](K.d ? K.d.d : null); } catch (e) { log('караоке', e && e.message); } }
             if (d && K.screen && K.screen.swap) { try { K.screen.swap(K.d.d); } catch (e) { log('караоке', e && e.message); } }
         };
@@ -59,14 +67,18 @@
         };
         go(0);
     }
-    /** Каталог в localStorage. Не поместился (≈0,7 МБ в UTF-16; ревью каталога tv-4) — старую копию убираем: иначе при каждом
-     *  запуске побеждала бы она, а свежий скачивался бы заново. */
-    function karStore(d) {
-        var v = JSON.stringify({ t: Date.now(), d: d }), ok = false, back;
-        try { window.localStorage.setItem(KAR_KEY, v); ok = true; } catch (e) { ok = false; }
-        if (ok) { back = lsGet(KAR_KEY); ok = typeof back === 'string' && back.length === v.length; }
-        if (!ok) { try { window.localStorage.removeItem(KAR_KEY); } catch (e) {} log('караоке: каталог не поместился в память ТВ', String(v.length)); }
-        return ok;
+    function karDel(k) { try { window.localStorage.removeItem(k); } catch (e) {} }
+    /** Каталог в localStorage; true — записан. Не поместился (≈0,7 МБ в UTF-16; ревью каталога tv-4, повторное logic-2) — прежний
+     *  каталог c остаётся, но вчерашним (t = 0): при следующем запуске он сразу на экране, а свежий — снова в фоне (раньше копию
+     *  убирали, и каждый запуск ждал сеть); прежнего нет или не записался и он — убираем, чтобы не остался обрывок. */
+    function karStore(d, c) {
+        var v = JSON.stringify({ t: Date.now(), d: d }), ok = false;
+        try { window.localStorage.setItem(KAR_KEY, v); ok = lsGet(KAR_KEY) === v; } catch (e) { ok = false; }
+        if (ok) return true;
+        log('караоке: каталог не поместился в память ТВ', String(v.length));
+        if (c && c.d) { try { v = JSON.stringify({ t: 0, d: c.d }); window.localStorage.setItem(KAR_KEY, v); ok = lsGet(KAR_KEY) === v; } catch (e) { ok = false; } }
+        if (!ok) karDel(KAR_KEY);
+        return false;
     }
     /** Каталог для экрана: только верные песни; номер песни по id; исполнители по алфавиту. */
     function karPrep(d) {
@@ -139,10 +151,10 @@
         }
         d.f = f; d.g = g; d.w = w;
     }
-    /** Слова запроса (ревью 2026-12-31): [{x: ' слово' — «как набрано», с начала слова песни; слово со знаками — целиком
-     *  (« a ha», « na na», « t a t u»); p, s — его части от 2 букв (цифра — тоже) и их основы: «похоже», если «как набрано» нет;
-     *  one — слово из одной части}]. Без повторов, не больше 8. Слово из одной буквы («о», «в», «я») не ищем, цифру — ищем
-     *  («би 2»); запрос только из таких — как есть. */
+    /** Слова запроса (ревью 2026-12-31): [{x: ' слово'; e — как его искать «как набрано»: слово — с начала слова песни, слово со
+     *  знаками — целиком и до конца слова (« a ha », а не « a hammer»; « na na », а не « na nashey» — повторное ревью tests-1);
+     *  p, s — его части от 2 букв (цифра — тоже) и их основы: «похоже», если «как набрано» нет; one — слово из одной части}].
+     *  Без повторов, не больше 8. Слово из одной буквы («о», «в», «я») не ищем, цифру — ищем («би 2»); запрос только из таких — как есть. */
     function karWords(q) {
         var t = karLow(q).split(/\s+/), l = [], sh = [], o = [], seen = {}, i, j, p, fr, to, x, k, P, S;
         for (i = 0; i < t.length; i++) {
@@ -163,11 +175,12 @@
                 k = karStem(fr);
                 P.push(' ' + fr); S.push(k !== fr ? ' ' + k + ' ' : '');
             }
-            o.push({ x: x, p: P, s: S, one: to[i].length === 1 });
+            o.push({ x: x, e: to[i].length === 1 ? x : x + ' ', p: P, s: S, one: to[i].length === 1 });
         }
         return o;
     }
-    /** Песни каталога d по запросу q (flt — язык или 'all'). Слово «как набрано» — с начала слова песни («любэ» — не «Голубев»),
+    /** Песни каталога d по запросу q (flt — язык или 'all'). Слово «как набрано» — с начала слова песни («любэ» — не «Голубев»;
+     *  слово со знаками — и до его конца),
      *  «похоже» — по основе слова («моря» = «море») или, у слова со знаками, по частям. Порядок: больше слов совпало, потом —
      *  больше как набраны; внутри — как в каталоге (популярные выше). {l: номера песен (до KAR_FIND_MAX), all: со всеми словами,
      *  ex: со всеми словами как набраны (они в l первыми), part: с частью слов}. */
@@ -180,7 +193,7 @@
             g = d.g[i]; w = d.w[i]; m = 0; e = 0;
             for (j = 0; j < n; j++) {
                 T = W[j];
-                if (g.indexOf(T.x) >= 0) { m++; e++; continue; }
+                if (g.indexOf(T.e) >= 0) { m++; e++; continue; }
                 if (T.one) { if (T.s[0] && w.indexOf(T.s[0]) >= 0) m++; continue; }
                 ok = T.p.length > 0;
                 for (k = 0; ok && k < T.p.length; k++) ok = g.indexOf(T.p[k]) >= 0 || (!!T.s[k] && w.indexOf(T.s[k]) >= 0);
@@ -808,7 +821,7 @@
                 type: kType,
                 del: function () { if (query) { query = query.slice(0, -1); kChanged(); } },
                 clear: function () { if (query) { query = ''; kChanged(); } },
-                heard: function (t) { if (!srch || dead) return; query = t.slice(0, Q_MAX); kLast = 0; kChanged(); },   // сказали голосом — YouTube без паузы пульта
+                heard: heard,
                 relaid: function () { if (area === 'kb' && !alive(kEl)) { kEl = KB.first(); paint(); } }
             });
             KB.keys();
@@ -898,8 +911,9 @@
         }
         /* список: номера песен (или исполнители в «Исполнители А–Я») */
         function setCat(id, keepPos) {
+            var sw = false;
             cat = K.cat = id; artist = ''; query = id === 'find' ? query : '';
-            if (nextD && d) { d = nextD; nextD = null; }           // свежий каталог ждал, пока пульт уйдёт из списка
+            if (nextD && d) { d = nextD; nextD = null; sw = true; swaps++; }   // свежий каталог ждал, пока пульт уйдёт из списка
             if (!d) return;
             if (id === 'fav' || id === 'rec') list = idsToList(karIds(id === 'fav' ? KAR_FAV : KAR_REC));
             else if (id === 'art') list = flt === 'all' ? d.arts : artsOf(flt);
@@ -912,22 +926,41 @@
             letters = [];
             if (id === 'art') { for (var i = 0; i < list.length; i++) if (!i || list[i].l !== list[i - 1].l) letters.push({ l: list[i].l, i: i }); }
             paintHead(); paintFlt(); paintAbc(); paintRows(); paint();
+            if (sw) { self.paintQueue(); if (K.playing) karSync(); }   // очередь — по свежему: песня гостя, которой не было в прежнем (повторное ревью logic-4)
             if (id === 'find') ySoon();
         }
         /* Свежий каталог пришёл в фоне, а экран открыт со вчерашним (ревью каталога tv-1: раньше он доходил только до памяти, экран
          * оставался со старым до следующего открытия). Пульт не в списке — меняем сразу: раздел тот же, песня в фокусе — та же, если
          * есть; в списке (песни, буквы, песни исполнителя) — под пультом не меняем, свежий встанет при следующей смене списка. */
-        var nextD = null;
+        var nextD = null, swaps = 0;
         this.swap = function (nd) {
             if (dead || !d || !nd || nd === d || (nd.b === d.b && nd.n === d.n)) return;
             nextD = nd;
             if (area === 'rows' || area === 'abc' || artist) return;
-            var v = list[at], id = typeof v === 'number' && d.s[v] ? d.s[v].id : '', i;
+            var b = { at: at, off: off, key: rowKey(list[at]) };
             setCat(cat, true);
-            if (id && d.by.hasOwnProperty(id)) for (i = 0; i < list.length; i++) if (list[i] === d.by[id]) { at = i; break; }
-            if (at < off || at >= off + vis()) off = Math.max(0, Math.min(at, list.length - vis()));
-            paintRows(); self.paintQueue(); paint();
+            restoreAt(b);
+            paintRows(); paint();
         };
+        /** Строка списка — ключом, который не меняется со сменой каталога (повторное ревью logic-1): песня — по id, исполнитель — по имени. */
+        function rowKey(v) {
+            if (typeof v === 'number') return d && d.s[v] ? 's' + d.s[v].id : '';
+            if (!v || typeof v !== 'object') return '';
+            return v.ys ? 's' + v.ys.id : v.a ? 'a' + v.a : v.rq ? 'q' + v.rq : v.hy ? 'hy' : v.hp ? 'hp' : '';
+        }
+        /** Вернуться в список на ту же строку (повторное ревью logic-1): каталог мог смениться, пока были в поиске или у исполнителя, —
+         *  у строк другие номера, список другой длины (фокус оставался за концом: ОК ничего не делал, «вверх» застревал). Та же песня
+         *  или исполнитель — на неё; нет — прежнее место, но не дальше конца. */
+        function restoreAt(b) {
+            var i, n;
+            at = b.at; off = b.off;
+            if (b.key && rowKey(list[at]) !== b.key) for (i = 0; i < list.length; i++) if (rowKey(list[i]) === b.key) { at = i; break; }
+            if (at > list.length - 1) at = Math.max(0, list.length - 1);
+            n = vis();
+            if (at < off) off = at; else if (at >= off + n) off = at - n + 1;
+            if (off > Math.max(0, list.length - n)) off = Math.max(0, list.length - n);
+            if (!list.length && area === 'rows') area = srch ? 'kb' : 'cats';
+        }
         function artsOf(g) { var o = [], i; for (i = 0; i < d.arts.length; i++) if (d.arts[i].g[g]) o.push(d.arts[i]); return o; }
         function artN(v) { return flt === 'all' ? v.n.length : v.g[flt] || 0; }
         function fltOn() { return (cat === 'art' && !artist) || cat === 'find'; }
@@ -969,6 +1002,7 @@
             var p = [];
             if (fCut) p.push('найдено: ' + karSongs(fCut));
             if (fY) { if (yst === 'wait') p.push('ищем на YouTube…'); else if (yst === 'err') p.push('YouTube не ответил'); else if (yN) p.push('с YouTube: ' + karSongs(yN)); }
+            else if (!fCut && yAhead()) p.push('поищем на YouTube…');   // ждём паузы пульта (повторное ревью logic-3: было «ничего не нашли»)
             if (fRest) p.push((p.length ? 'похожих: ' : 'точно не нашли · похожих: ') + fRest);
             return p.length ? '· ' + p.join(' · ') : '· ничего не нашли';
         }
@@ -1010,6 +1044,8 @@
             if ((yst && yq === yKey()) || !yWant()) return;
             ytT = setTimeout(yGo, area === 'kb' ? Math.max(0, kLast + KAR_YT_IDLE - Date.now()) : 0);
         }
+        /** YouTube для этого запроса ещё впереди: ждём паузы пульта (или запрос вот-вот уйдёт). */
+        function yAhead() { return !(yst && yq === yKey()) && yWant(); }
         /** Клавиша пульта на клавиатуре поиска (стрелка, буква): YouTube ждёт снова. */
         function yPoke() { kLast = Date.now(); if (ytT) { clearTimeout(ytT); ytT = setTimeout(yGo, KAR_YT_IDLE); } }
         /** С клавиатуры ушли к песням — YouTube не ждёт (поиск по каталогу ещё не прошёл — ySoon спросит сразу сам). */
@@ -1301,6 +1337,8 @@
             query += c;
             kChanged();
         }
+        /** Сказали голосом (клавиатура поиска): запрос — сказанное, YouTube — без паузы пульта. */
+        function heard(t) { if (!srch || dead) return; query = String(t || '').slice(0, Q_MAX); kLast = 0; kChanged(); }
         /** Запрос сменился: поле — сразу, песни — через KAR_FIND_MS после последней клавиши (набирают подряд — не ищем на каждую). */
         function kChanged() {
             KB.show(query);
@@ -1312,7 +1350,7 @@
         /** Войти в поиск: клавиатура вместо разделов, очередь скрыта; запрос — пустой, недавние и «Популярное». */
         function kOpen() {
             if (!d) { try { Lampa.Noty.show('Песни ещё загружаются, подождите'); } catch (e) {} return; }
-            srchBack = { cat: cat, at: at, off: off };
+            srchBack = { cat: cat, at: at, off: off, key: rowKey(list[at]) };
             srch = true; query = ''; at = 0; off = 0;
             if (KAR_LANGS.indexOf(cat) >= 0) flt = K.flt = cat;   // искали из «Узбекских» — ищем узбекские (можно сменить)
             flipCls(html, 'bs-kar--find', true);
@@ -1331,7 +1369,7 @@
             flipCls(html, 'bs-kar--find', false);
             searchEl.textContent = voiceOk() ? 'Песня или исполнитель · можно голосом 🎤' : 'Песня или исполнитель';   // поиск снова — с пустого, как в «Стриме»
             query = '';
-            if (b) { setCat(b.cat); off = b.off; at = b.at; }
+            if (b) { setCat(b.cat); restoreAt(b); }
             area = 'search';
             if (list.length) rowsAt(at);
             paint();
@@ -1416,7 +1454,7 @@
         function openArtist(a) {
             var n = artOf(a);
             if (!n) return;
-            artBack = { cat: cat, at: at, off: off, area: area, srch: srch };
+            artBack = { cat: cat, at: at, off: off, area: area, srch: srch, key: rowKey(list[at]) };
             if (srch) { srch = false; flipCls(html, 'bs-kar--find', false); }   // песни исполнителя — обычным экраном; «Назад» — снова в поиск
             artist = a; list = n.n.slice(0); off = 0; at = 0; area = 'rows';
             if (flt !== 'all' && n.g[flt]) list = list.filter(function (i) { return d.lg[i] === flt; });   // «Узбекские» — его узбекские песни
@@ -1452,9 +1490,9 @@
         function back() {
             if (artist) {
                 var b = artBack; artist = '';
-                if (b && b.cat === 'art') { list = flt === 'all' ? d.arts : artsOf(flt); paintFlt(); off = b.off; at = b.at; area = b.area; paintHead(); paintAbc(); paintRows(); paint(); }
-                else if (b && b.srch) { srch = true; flipCls(html, 'bs-kar--find', true); setCat('find'); off = b.off; at = b.at; area = b.area; rowsAt(at); paint(); }
-                else if (b) { setCat(b.cat); off = b.off; at = b.at; area = b.area; rowsAt(at); paint(); }   // назад в тот же раздел, на ту же песню
+                if (b && b.cat === 'art') { list = flt === 'all' ? d.arts : artsOf(flt); paintFlt(); area = b.area; restoreAt(b); paintHead(); paintAbc(); paintRows(); paint(); }
+                else if (b && b.srch) { srch = true; flipCls(html, 'bs-kar--find', true); setCat('find'); area = b.area; restoreAt(b); rowsAt(at); paint(); }
+                else if (b) { setCat(b.cat); area = b.area; restoreAt(b); rowsAt(at); paint(); }   // назад в тот же раздел, на ту же песню
                 else setCat(cat);
                 return;
             }
@@ -1486,7 +1524,7 @@
         this.stop = function () {};
         this.destroy = function () { dead = true; clearTimeout(findT); clearTimeout(idxT); yStop(); if (KB) KB.stop(); clearTimeout(catT); clearTimeout(fltT); clearTimeout(warmT); karWarmOff(); karUnder(false); if (K.screen === self) K.screen = null; if (html.parentNode) html.parentNode.removeChild(html); };
         // для проверок (tests/run.cjs, браузер)
-        this.bs = { move: move, enter: enter, long: long, back: back, next: karNextShow, state: function () { return { area: area, cat: cat, at: at, off: off, n: list.length, artist: artist, srch: srch, query: query, findMs: findMs, btn: btnAt, yt: yst, ytOn: ytOn }; } };
+        this.bs = { move: move, enter: enter, long: long, back: back, next: karNextShow, heard: heard, state: function () { return { area: area, cat: cat, at: at, off: off, n: list.length, artist: artist, srch: srch, query: query, findMs: findMs, btn: btnAt, yt: yst, ytOn: ytOn, key: rowKey(list[at]), sw: swaps }; } };
     }
     /** Пока открыт «Караоке», экраны Lampa под ним (главная «Стрима» — сотни элементов) не рисуются: экран непрозрачный, а
      *  браузер ТВ всё равно перерисовывал и пересчитывал их на каждое нажатие (замер 2.4.48 при CPU ×6: до 110 мс). */
