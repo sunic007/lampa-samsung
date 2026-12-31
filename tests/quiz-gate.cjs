@@ -11,12 +11,10 @@
 // Не видна: нет вида «Викторина» в капсуле «Нового года», нет вкладки раздела sec_quiz (и когда он сохранён в «Моих
 // сервисах»), ядро не открывает её первым экраном запуска («последнее место», ссылка ?component=bs_quiz) — уводим на
 // главную, без запросов викторины. Выключатель — localStorage bs_quiz_gate = 'show' | 'hide'.
-// node tests/quiz-gate.cjs — выход 0, если всё прошло; иначе 1.
+// node tests/quiz-gate.cjs — выход 0, если всё прошло; иначе 1. Из tests/run.cjs (как quiz-mand.cjs): require('./quiz-gate.cjs')(t).
 'use strict';
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const SRC = path.join(__dirname, '..', 'src');
-let pass = 0, fail = 0;
-function t(name, cond) { if (cond) pass++; else { fail++; console.log('FAIL', name); } }
 
 /* ---- маленький DOM и jQuery (как в tests/run.cjs): классы, потомки, атрибуты, события; селекторы — «.a.b», «tag»,
  * «[attr="v"]», «[attr^="v"]» через пробел ---- */
@@ -203,139 +201,147 @@ function seen(opt, label) {
 }
 const why = r => ' (' + r.label + ': sub ' + r.quizSub + ', tab ' + r.quizTab + ', sec ' + r.quizSec + ', has ' + r.has + ', ошибки ' + JSON.stringify(r.errs) + ', вкладки ' + r.ny.keys.join(',') + ')';
 
-/* ---- 1. классы устройств ---- */
-{
-    const r = seen({}, 'браузер');
-    t('проверка: главная «Стрима» с «Новым годом» строится в песочнице (есть капсула видов «Нового года»)' + why(r), subs(r.ny.keys).indexOf(NY_SUBS) === 0 && !r.errs.length);
-    t('(e) браузер / сайт sunic.stream/lampa (нет tizen): «Викторины» нет — ни вида в «Новом годе», ни раздела, ни сохранённой вкладки' + why(r), r.hidden);
-    t('(e) браузер: остальные виды «Нового года» и вкладки на месте (Фильмы · Сериалы · Музыка · Клипы; «Новый год», «Netflix»)' + why(r),
-        subs(r.ny.keys) === NY_SUBS && r.ny.keys.indexOf('tab:ny') >= 0 && r.ny.keys.indexOf('tab:netflix') >= 0 && r.ny.keys.indexOf('tab:mine') >= 0);
-}
-{
-    const r = seen({ ua: 'Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36' }, 'MSX / браузер ТВ');
-    t('(e) MSX и браузер ТВ (Tizen в userAgent, но нет tizen.application): «Викторины» нет' + why(r), r.hidden);
-}
-{
-    const r = seen({ android: true }, 'Android-плагин');
-    t('(e) Android-плагин (BS_ANDROID): «Викторины» нет' + why(r), r.hidden);
-    const r2 = seen({ android: true, tizen: '2.4.100' }, 'плагин в чужой Lampa на ТВ');
-    t('(e) Android-плагин в чужой Lampa на ТВ Samsung (BS_ANDROID и tizen с версией чужого приложения ≥ 2.4.99): «Викторины» нет' + why(r2), r2.hidden);
-}
-for (const v of ['2.4.98', '2.4.57', '2.3.16', '1.0.0']) {
-    const r = seen({ tizen: v }, 'пакет ' + v);
-    t('(a) пакет ' + v + ' (служба без игры), модули пришли по воздуху: «Викторины» нет' + why(r), r.hidden);
-}
-{
-    const r = seen({ tizen: '2.4.99' }, 'пакет 2.4.99');
-    t('(b)/(c) пакет 2.4.99 (публичный со службой v7 или пакет владельца со службой v8): «Викторина» есть — вид в «Новом годе», раздел, сохранённая вкладка' + why(r), r.shown);
-    t('(c) пакет 2.4.99: «Викторина» — уже в первой постройке вкладок (сразу после onCreate, без таймеров и запросов): без позднего появления' + why(r),
-        r.quizSub && r.quizTab && r.x.calls.xhr.filter(u => QUIZ_NET.test(u)).length === 0);
-    t('(c) пакет 2.4.99: «Викторина» — последней в капсуле «Нового года», остальные виды те же' + why(r), subs(r.ny.keys) === NY_SUBS + ',sub:quiz');
-}
-for (const v of ['2.4.100', '2.4.101', '2.5.0', '3.0.0']) {
-    const r = seen({ tizen: v }, 'пакет ' + v);
-    t('(c)/(d) пакет ' + v + ' (служба v8): «Викторина» есть' + why(r), r.shown);
-}
+/** Все проверки; t(название, условие) — как в tests/run.cjs. */
+function run(t) {
+    /* ---- 1. классы устройств ---- */
+    {
+        const r = seen({}, 'браузер');
+        t('проверка: главная «Стрима» с «Новым годом» строится в песочнице (есть капсула видов «Нового года»)' + why(r), subs(r.ny.keys).indexOf(NY_SUBS) === 0 && !r.errs.length);
+        t('(e) браузер / сайт sunic.stream/lampa (нет tizen): «Викторины» нет — ни вида в «Новом годе», ни раздела, ни сохранённой вкладки' + why(r), r.hidden);
+        t('(e) браузер: остальные виды «Нового года» и вкладки на месте (Фильмы · Сериалы · Музыка · Клипы; «Новый год», «Netflix»)' + why(r),
+            subs(r.ny.keys) === NY_SUBS && r.ny.keys.indexOf('tab:ny') >= 0 && r.ny.keys.indexOf('tab:netflix') >= 0 && r.ny.keys.indexOf('tab:mine') >= 0);
+    }
+    {
+        const r = seen({ ua: 'Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36' }, 'MSX / браузер ТВ');
+        t('(e) MSX и браузер ТВ (Tizen в userAgent, но нет tizen.application): «Викторины» нет' + why(r), r.hidden);
+    }
+    {
+        const r = seen({ android: true }, 'Android-плагин');
+        t('(e) Android-плагин (BS_ANDROID): «Викторины» нет' + why(r), r.hidden);
+        const r2 = seen({ android: true, tizen: '2.4.100' }, 'плагин в чужой Lampa на ТВ');
+        t('(e) Android-плагин в чужой Lampa на ТВ Samsung (BS_ANDROID и tizen с версией чужого приложения ≥ 2.4.99): «Викторины» нет' + why(r2), r2.hidden);
+    }
+    for (const v of ['2.4.98', '2.4.57', '2.3.16', '1.0.0']) {
+        const r = seen({ tizen: v }, 'пакет ' + v);
+        t('(a) пакет ' + v + ' (служба без игры), модули пришли по воздуху: «Викторины» нет' + why(r), r.hidden);
+    }
+    {
+        const r = seen({ tizen: '2.4.99' }, 'пакет 2.4.99');
+        t('(b)/(c) пакет 2.4.99 (публичный со службой v7 или пакет владельца со службой v8): «Викторина» есть — вид в «Новом годе», раздел, сохранённая вкладка' + why(r), r.shown);
+        t('(c) пакет 2.4.99: «Викторина» — уже в первой постройке вкладок (сразу после onCreate, без таймеров и запросов): без позднего появления' + why(r),
+            r.quizSub && r.quizTab && r.x.calls.xhr.filter(u => QUIZ_NET.test(u)).length === 0);
+        t('(c) пакет 2.4.99: «Викторина» — последней в капсуле «Нового года», остальные виды те же' + why(r), subs(r.ny.keys) === NY_SUBS + ',sub:quiz');
+    }
+    for (const v of ['2.4.100', '2.4.101', '2.5.0', '3.0.0']) {
+        const r = seen({ tizen: v }, 'пакет ' + v);
+        t('(c)/(d) пакет ' + v + ' (служба v8): «Викторина» есть' + why(r), r.shown);
+    }
 
-/* ---- 2. выключатель bs_quiz_gate ---- */
-{
-    const r = seen({ store: { bs_quiz_gate: 'show' } }, 'браузер + show');
-    t('выключатель: bs_quiz_gate = show — «Викторина» есть и без ТВ (проверки, поддержка)' + why(r), r.shown);
-    const r2 = seen({ tizen: '2.4.100', store: { bs_quiz_gate: 'hide' } }, 'пакет 2.4.100 + hide');
-    t('выключатель: bs_quiz_gate = hide — «Викторины» нет и на пакете 2.4.100' + why(r2), r2.hidden);
-    const r3 = seen({ tizen: '2.4.99', store: { bs_quiz_gate: 'hide' } }, 'пакет 2.4.99 + hide');
-    t('выключатель: bs_quiz_gate = hide — «Викторины» нет и на пакете 2.4.99' + why(r3), r3.hidden);
-    for (const v of ['true', 'false', '1', '', 'SHOW']) {
-        const a = seen({ store: { bs_quiz_gate: v } }, 'браузер + «' + v + '»'), b = seen({ tizen: '2.4.99', store: { bs_quiz_gate: v } }, 'пакет 2.4.99 + «' + v + '»');
-        t('выключатель: другое значение («' + v + '») — как без него: браузер — нет, пакет 2.4.99 — есть' + why(a) + why(b), a.hidden && b.shown);
+    /* ---- 2. выключатель bs_quiz_gate ---- */
+    {
+        const r = seen({ store: { bs_quiz_gate: 'show' } }, 'браузер + show');
+        t('выключатель: bs_quiz_gate = show — «Викторина» есть и без ТВ (проверки, поддержка)' + why(r), r.shown);
+        const r2 = seen({ tizen: '2.4.100', store: { bs_quiz_gate: 'hide' } }, 'пакет 2.4.100 + hide');
+        t('выключатель: bs_quiz_gate = hide — «Викторины» нет и на пакете 2.4.100' + why(r2), r2.hidden);
+        const r3 = seen({ tizen: '2.4.99', store: { bs_quiz_gate: 'hide' } }, 'пакет 2.4.99 + hide');
+        t('выключатель: bs_quiz_gate = hide — «Викторины» нет и на пакете 2.4.99' + why(r3), r3.hidden);
+        for (const v of ['true', 'false', '1', '', 'SHOW']) {
+            const a = seen({ store: { bs_quiz_gate: v } }, 'браузер + «' + v + '»'), b = seen({ tizen: '2.4.99', store: { bs_quiz_gate: v } }, 'пакет 2.4.99 + «' + v + '»');
+            t('выключатель: другое значение («' + v + '») — как без него: браузер — нет, пакет 2.4.99 — есть' + why(a) + why(b), a.hidden && b.shown);
+        }
+    }
+
+    /* ---- 3. сбои: постройка вкладок никогда не бросает, при сомнении — не видна ---- */
+    for (const [tz, label] of [['throw', 'getCurrentApplication бросает'], ['getter', 'сам tizen бросает при чтении'], [{ version: null }, 'версии нет'],
+        [{ version: 'abc' }, 'версия — мусор'], [{}, 'appInfo без version'], [{ version: { toString() { throw new Error('x'); } } }, 'версия бросает в toString']]) {
+        const r = seen({ tizen: tz }, label);
+        t('сбой (' + label + '): вкладки строятся без исключений, «Викторины» нет' + why(r), r.hidden && !r.errs.length);
+    }
+    {
+        const x = mk({ tizen: '2.4.99', store: { bs_svc_mine: '["netflix","ny","sec_quiz"]' } });
+        home(x, 'ny', 'movie'); home(x, 'ny', 'tv'); home(x, '', '');
+        for (let i = 0; i < 5; i++) { secQuiz(x).has(); secIds(x); }
+        t('один вызов Tizen за запуск: версию пакета читаем раз (вкладки строятся при каждой смене вкладки) (вызовов ' + x.calls.tizen + ')', x.calls.tizen === 1);
+    }
+
+    /* ---- 4. «Новый год» без «Викторины»: остальное как было ---- */
+    {
+        const a = seen({}, 'браузер'), b = seen({ tizen: '2.4.99' }, 'пакет 2.4.99');
+        const row = k => k.filter(s => /^tab:/.test(s)).join();
+        t('строка вкладок — та же с «Викториной» и без неё (меняется только её вкладка раздела)' + why(a) + why(b),
+            row(a.ny.keys) === row(b.ny.keys).split(',').filter(s => s !== 'tab:sec_quiz').join() && row(b.ny.keys).indexOf('tab:sec_quiz') > 0);
+        const c = home(mk({}), 'ny', 'clip');
+        t('«Клипы» — последний вид «Нового года» без «Викторины» (выбран — фокус и «Назад» обычные, капсула не пустая)', subs(c.keys) === NY_SUBS && !c.err);
+        const d = home(mk({ store: { bs_svc_mine: '["sec_quiz","ny"]' } }), '', '');
+        t('«Всё» с сохранённым sec_quiz первым — вкладка «Всё» и «Новый год» на месте, «Викторины» нет', d.keys.indexOf('tab:all') === 0 && d.keys.indexOf('tab:ny') > 0 && d.keys.indexOf('tab:sec_quiz') < 0 && !d.err);
+    }
+
+    /* ---- 5. экран: ядро не открывает «Викторину» первым экраном там, где её не видно ---- */
+    function screen(opt) {
+        const x = mk(opt);
+        const Ctor = x.calls.comp.bs_quiz, Q = x.M._quiz && x.M._quiz.Screen;
+        const r = { x, reg: typeof Ctor === 'function', real: false, err: null, html: null };
+        if (!r.reg) return r;
+        const xhr0 = x.calls.xhr.length, req0 = x.calls.reqs.length;
+        const obj = { url: '', title: 'Викторина', component: 'bs_quiz', page: 1 };
+        let c = null;
+        // как ядро (push$3): экран создают (create$4) до того, как он попадёт в историю; потом activities.push и start
+        try { c = new Ctor(obj); } catch (e) { r.err = e; }
+        r.real = !!c && !!Q && c instanceof Q;
+        r.c = c;
+        if (c && !r.real) {
+            try {
+                const body = x.document.createElement('div');
+                c.create(body); r.html = c.render(true);
+                x.stack.push(obj);
+                c.start(); x.flush();
+                if (typeof c.pause === 'function') c.pause();
+                if (typeof c.stop === 'function') c.stop();
+                c.destroy();
+                r.gone = !r.html || !r.html.parentNode;
+            } catch (e) { r.err = e; }
+        }
+        r.net = x.calls.xhr.slice(xhr0).concat(x.calls.reqs.slice(req0));
+        return r;
+    }
+    {
+        const r = screen({});
+        t('экран: «Викторина» зарегистрирована у ядра в «Стриме» (bs_quiz)', r.reg);
+        const home0 = r.x.calls.replace[0];
+        t('(e) браузер, ядро открывает «Викторину» первым экраном (последнее место / ссылка ?component=bs_quiz): не игра', r.reg && !r.real && !r.err);
+        t('(e) браузер, первый экран «Викторина»: сразу на главную «Стрима» (замена на «Главную»), без ошибок (' + JSON.stringify(r.x.calls.replace.map(z => z.o && z.o.component)) + ')',
+            !!home0 && !!home0.o && home0.o.component === 'main' && home0.clear === true && !r.err && !r.x.calls.timerErr);
+        t('(e) браузер, первый экран «Викторина»: ни запросов викторины (quiz.json, ntfy, служба), ни текстов о ней, экран убран (' + JSON.stringify(r.net) + ')',
+            r.reg && !r.real && !!r.html && r.net.filter(u => QUIZ_NET.test(u)).length === 0 && !/Викторин/.test(r.html.textContent) && !r.x.calls.noty.some(s => /Викторин/.test(s)) && r.gone === true);
+    }
+    {
+        const r = screen({ tizen: '2.4.98' });
+        t('(a) пакет 2.4.98, ядро восстанавливает «Викторину» первым экраном: не игра — на главную', r.reg && !r.real && !r.err && r.x.calls.replace.length === 1 && r.x.calls.replace[0].o.component === 'main');
+    }
+    {
+        const r = screen({ stack: [{ component: 'main', source: 'tmdb' }] });
+        t('экран: открыта с экрана (quizOpen; проверки BSStream._quiz.open() в браузере) — настоящая игра, как раньше', r.reg && r.real && !r.err);
+    }
+    for (const v of ['2.4.99', '2.4.100']) {
+        const r = screen({ tizen: v });
+        t('(b)/(c)/(d) пакет ' + v + ': «Викторина» первым экраном (восстановили после перезапуска) — настоящая игра', r.reg && r.real && !r.err);
+    }
+    {
+        const r = screen({ store: { bs_quiz_gate: 'show' } });
+        t('выключатель show: первым экраном — настоящая игра и в браузере', r.reg && r.real && !r.err);
+        const r2 = screen({ tizen: '2.4.100', store: { bs_quiz_gate: 'hide' } });
+        t('выключатель hide: первым экраном на пакете 2.4.100 — не игра, на главную', r2.reg && !r2.real && !r2.err && r2.x.calls.replace.length === 1);
+    }
+    {
+        const r = screen({ tizen: 'throw' });
+        t('сбой Tizen: первый экран «Викторина» — без исключений, на главную', r.reg && !r.real && !r.err && r.x.calls.replace.length === 1);
     }
 }
+module.exports = run;
 
-/* ---- 3. сбои: постройка вкладок никогда не бросает, при сомнении — не видна ---- */
-for (const [tz, label] of [['throw', 'getCurrentApplication бросает'], ['getter', 'сам tizen бросает при чтении'], [{ version: null }, 'версии нет'],
-    [{ version: 'abc' }, 'версия — мусор'], [{}, 'appInfo без version'], [{ version: { toString() { throw new Error('x'); } } }, 'версия бросает в toString']]) {
-    const r = seen({ tizen: tz }, label);
-    t('сбой (' + label + '): вкладки строятся без исключений, «Викторины» нет' + why(r), r.hidden && !r.errs.length);
+if (require.main === module) {
+    let pass = 0, fail = 0;
+    run((name, cond) => { if (cond) pass++; else { fail++; console.log('FAIL', name); } });
+    console.log(pass + ' passed, ' + fail + ' failed');
+    process.exit(fail ? 1 : 0);
 }
-{
-    const x = mk({ tizen: '2.4.99', store: { bs_svc_mine: '["netflix","ny","sec_quiz"]' } });
-    home(x, 'ny', 'movie'); home(x, 'ny', 'tv'); home(x, '', '');
-    for (let i = 0; i < 5; i++) { secQuiz(x).has(); secIds(x); }
-    t('один вызов Tizen за запуск: версию пакета читаем раз (вкладки строятся при каждой смене вкладки) (вызовов ' + x.calls.tizen + ')', x.calls.tizen === 1);
-}
-
-/* ---- 4. «Новый год» без «Викторины»: остальное как было ---- */
-{
-    const a = seen({}, 'браузер'), b = seen({ tizen: '2.4.99' }, 'пакет 2.4.99');
-    const row = k => k.filter(s => /^tab:/.test(s)).join();
-    t('строка вкладок — та же с «Викториной» и без неё (меняется только её вкладка раздела)' + why(a) + why(b),
-        row(a.ny.keys) === row(b.ny.keys).split(',').filter(s => s !== 'tab:sec_quiz').join() && row(b.ny.keys).indexOf('tab:sec_quiz') > 0);
-    const c = home(mk({}), 'ny', 'clip');
-    t('«Клипы» — последний вид «Нового года» без «Викторины» (выбран — фокус и «Назад» обычные, капсула не пустая)', subs(c.keys) === NY_SUBS && !c.err);
-    const d = home(mk({ store: { bs_svc_mine: '["sec_quiz","ny"]' } }), '', '');
-    t('«Всё» с сохранённым sec_quiz первым — вкладка «Всё» и «Новый год» на месте, «Викторины» нет', d.keys.indexOf('tab:all') === 0 && d.keys.indexOf('tab:ny') > 0 && d.keys.indexOf('tab:sec_quiz') < 0 && !d.err);
-}
-
-/* ---- 5. экран: ядро не открывает «Викторину» первым экраном там, где её не видно ---- */
-function screen(opt) {
-    const x = mk(opt);
-    const Ctor = x.calls.comp.bs_quiz, Q = x.M._quiz && x.M._quiz.Screen;
-    const r = { x, reg: typeof Ctor === 'function', real: false, err: null, html: null };
-    if (!r.reg) return r;
-    const xhr0 = x.calls.xhr.length, req0 = x.calls.reqs.length;
-    const obj = { url: '', title: 'Викторина', component: 'bs_quiz', page: 1 };
-    let c = null;
-    // как ядро (push$3): экран создают (create$4) до того, как он попадёт в историю; потом activities.push и start
-    try { c = new Ctor(obj); } catch (e) { r.err = e; }
-    r.real = !!c && !!Q && c instanceof Q;
-    r.c = c;
-    if (c && !r.real) {
-        try {
-            const body = x.document.createElement('div');
-            c.create(body); r.html = c.render(true);
-            x.stack.push(obj);
-            c.start(); x.flush();
-            if (typeof c.pause === 'function') c.pause();
-            if (typeof c.stop === 'function') c.stop();
-            c.destroy();
-            r.gone = !r.html || !r.html.parentNode;
-        } catch (e) { r.err = e; }
-    }
-    r.net = x.calls.xhr.slice(xhr0).concat(x.calls.reqs.slice(req0));
-    return r;
-}
-{
-    const r = screen({});
-    t('экран: «Викторина» зарегистрирована у ядра в «Стриме» (bs_quiz)', r.reg);
-    const home0 = r.x.calls.replace[0];
-    t('(e) браузер, ядро открывает «Викторину» первым экраном (последнее место / ссылка ?component=bs_quiz): не игра', r.reg && !r.real && !r.err);
-    t('(e) браузер, первый экран «Викторина»: сразу на главную «Стрима» (замена на «Главную»), без ошибок (' + JSON.stringify(r.x.calls.replace.map(z => z.o && z.o.component)) + ')',
-        !!home0 && !!home0.o && home0.o.component === 'main' && home0.clear === true && !r.err && !r.x.calls.timerErr);
-    t('(e) браузер, первый экран «Викторина»: ни запросов викторины (quiz.json, ntfy, служба), ни текстов о ней, экран убран (' + JSON.stringify(r.net) + ')',
-        r.reg && !r.real && !!r.html && r.net.filter(u => QUIZ_NET.test(u)).length === 0 && !/Викторин/.test(r.html.textContent) && !r.x.calls.noty.some(s => /Викторин/.test(s)) && r.gone === true);
-}
-{
-    const r = screen({ tizen: '2.4.98' });
-    t('(a) пакет 2.4.98, ядро восстанавливает «Викторину» первым экраном: не игра — на главную', r.reg && !r.real && !r.err && r.x.calls.replace.length === 1 && r.x.calls.replace[0].o.component === 'main');
-}
-{
-    const r = screen({ stack: [{ component: 'main', source: 'tmdb' }] });
-    t('экран: открыта с экрана (quizOpen; проверки BSStream._quiz.open() в браузере) — настоящая игра, как раньше', r.reg && r.real && !r.err);
-}
-for (const v of ['2.4.99', '2.4.100']) {
-    const r = screen({ tizen: v });
-    t('(b)/(c)/(d) пакет ' + v + ': «Викторина» первым экраном (восстановили после перезапуска) — настоящая игра', r.reg && r.real && !r.err);
-}
-{
-    const r = screen({ store: { bs_quiz_gate: 'show' } });
-    t('выключатель show: первым экраном — настоящая игра и в браузере', r.reg && r.real && !r.err);
-    const r2 = screen({ tizen: '2.4.100', store: { bs_quiz_gate: 'hide' } });
-    t('выключатель hide: первым экраном на пакете 2.4.100 — не игра, на главную', r2.reg && !r2.real && !r2.err && r2.x.calls.replace.length === 1);
-}
-{
-    const r = screen({ tizen: 'throw' });
-    t('сбой Tizen: первый экран «Викторина» — без исключений, на главную', r.reg && !r.real && !r.err && r.x.calls.replace.length === 1);
-}
-
-console.log(pass + ' passed, ' + fail + ' failed');
-process.exit(fail ? 1 : 0);
