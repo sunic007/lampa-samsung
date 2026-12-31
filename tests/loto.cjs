@@ -459,6 +459,30 @@ function run(t) {
             before.paused === false && before.mine && after.paused === false && after.mine && z().paused === true && z().screen === null);
     }
     {
+        // ревью 2, N1: класс bs-lt-on на body (под игрой спрятаны меню «Стрима» .bs-tn и неактивные экраны, у шапки — отступ
+        // безопасной зоны) снимает только экран, который его поставил. Ядро при «Назад» (backward) паузу не зовёт и убирает экран
+        // через 200 мс — за это время «Лото» могли открыть снова. В песочнице classList нет — даём его body этих запусков.
+        const lt = y => { const b = y.body, has = c => (' ' + b.className + ' ').indexOf(' ' + c + ' ') >= 0;
+            b.classList = { contains: has, add(...l) { l.forEach(c => { if (!has(c)) b.className = (b.className + ' ' + c).trim(); }); },
+                remove(...l) { b.className = b.className.split(/\s+/).filter(c => c && l.indexOf(c) < 0).join(' '); } };
+            return () => has('bs-lt-on'); };
+        const open = (y, comp) => { const o = { url: '', title: comp, component: comp, page: 1 }, c = new y.calls.comp[comp](o); c.create(); y.stack.push(o); c.start(); return c; };
+        // 1) вышли из «Лото» и в первые 200 мс открыли его снова: старый экран убран позже — класс у нового остаётся
+        const y1 = mk(DEV.tv), on1 = lt(y1), A = open(y1, 'bs_loto'), B = open(y1, 'bs_loto');
+        const r1 = [on1()]; A.destroy(); r1.push(on1()); B.destroy(); r1.push(on1());
+        // 2) вышли из «Лото» и в первые 200 мс открыли «Викторину» (общий звук — qz().screen — теперь её): класс лото снят
+        const y2 = mk(DEV.tv), on2 = lt(y2), A2 = open(y2, 'bs_loto'), Q = open(y2, 'bs_quiz');
+        const r2 = [on2(), y2.M._state.qz.screen === Q]; A2.destroy(); r2.push(on2());
+        try { Q.pause(); Q.destroy(); } catch (e) { r2.push(String(e.message)); }
+        // 3) два «Лото» в истории: первое закрыли другим экраном, с него открыли второе; вышли из второго, вернулись к первому, вышли
+        const y3 = mk(DEV.tv), on3 = lt(y3), A3 = open(y3, 'bs_loto');
+        A3.pause();
+        const B3 = open(y3, 'bs_loto'), r3 = [on3()]; B3.destroy(); r3.push(on3());
+        A3.start(); r3.push(on3()); A3.destroy(); r3.push(on3());
+        t('лото (ревью 2, N1): класс bs-lt-on — только свой: старый экран, убранный ядром позже, не снимает его у нового «Лото»; «Викторина» сразу после выхода — снят; два «Лото» в истории — у того, что на экране (' + JSON.stringify([r1, r2, r3]) + ')',
+            r1.join() === 'true,true,false' && r2.join() === 'true,true,false' && r3.join() === 'true,false,true,false');
+    }
+    {
         // цветные кнопки пульта: ядро (ServiceRemoteFavorites) на keydown 403–406 открывает «Закладки», «Нравится», «Позже»,
         // «Историю» поверх любого экрана, кроме плеера; слушает window без capture — наш capture на window успевает раньше
         const y = mk(DEV.tv), Ctor = y.calls.comp.bs_loto, W = [];

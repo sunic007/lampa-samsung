@@ -4466,9 +4466,13 @@ async function lotoSmoke(width) {
         await page.evaluate(() => window.BSStream._loto.open());
         const reo = !!(await until(async () => { const s = await scr(); return s && s.ph === 'lobby'; }, 8000));
         await page.waitForTimeout(700);                           // первый кадр и звук (LT_AC_MS)
-        const snd = await page.evaluate(() => { const z = window.BSStream._state && window.BSStream._state.qz, c = window.BSStream._loto.cur(); if (c) c.bs.chimes(() => false); return { paused: z ? z.paused : null, mine: !!z && !!c && z.screen === c }; });
+        // ревью 2, N1: и класс bs-lt-on нового экрана на месте — старый, убранный ядром через 200 мс, его не снял: меню «Стрима»
+        // (.bs-tn) под игрой спрятано
+        const snd = await page.evaluate(() => { const z = window.BSStream._state && window.BSStream._state.qz, c = window.BSStream._loto.cur(), tn = document.querySelector('.bs-tn'); if (c) c.bs.chimes(() => false);
+            return { paused: z ? z.paused : null, mine: !!z && !!c && z.screen === c, on: document.body.classList.contains('bs-lt-on'), tn: tn ? getComputedStyle(tn).visibility : '' }; });
         rep.steps.push({ reopen: snd });
         if (!reo || snd.paused !== false || !snd.mine) fail(name + ': «Лото» снова сразу после выхода — звук на паузе или экран не свой (' + JSON.stringify({ reo, snd }) + ')');
+        if (reo && (!snd.on || (snd.tn && snd.tn !== 'hidden'))) fail(name + ': «Лото» снова сразу после выхода — старый экран снял класс bs-lt-on нового: меню «Стрима» видно под игрой (' + JSON.stringify(snd) + ')');
         await x6n('первое ←/→ в лобби после открытия (звук готов заранее)', () => { const s = window.BSStream._loto.cur().bs; for (let i = 0; i < 10; i++) s.key('up');
             void document.body.offsetHeight; const a = performance.now(); s.key(s.state().n > 2 ? 'left' : 'right'); void document.body.offsetHeight; const d = +(performance.now() - a).toFixed(2); return { med: d, max: d, n: 1 }; });
         // «Назад» из лобби — выход, экран убран
