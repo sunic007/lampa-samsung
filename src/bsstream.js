@@ -12259,10 +12259,13 @@ var BSStream = (function () {
      *  • ТВ держит часы: ответ берём только на текущий вопрос, с открытия кнопок до конца времени игрока + 2,5 с (дорога
      *    через сервер), ms — время от показа кнопок на телефоне до нажатия, не больше времени вопроса. Игра семейная: время
      *    меряет телефон и мы ему верим (подделать можно, но только себе в плюс и только в своей семье).
-     *  • ТВ → телефоны: {k:'qz1t', v: номер, st: то же состояние, что у службы в /st} — только при смене фазы (вход,
-     *    вопрос, ответ, таблица, итоги, пауза, конец), без «пульса»; входы подряд в лобби — одной публикацией через 1,2 с.
-     *    За игру: 10 вопросов — ~25, 20 вопросов — ~47 (2 на вопрос + таблицы + итоги + «closed» + лобби; лимит ntfy —
-     *    250 сообщений в сутки и 60 запросов разом с адреса, потом 1 в 5 с). Вопрос уходит сразу с go — через сколько мс
+     *  • ТВ → телефоны: {k:'qz1t', v: номер, st: то же состояние, что у службы в /st} — при смене фазы (вход, вопрос, ответ,
+     *    таблица, итоги, пауза, конец); входы подряд в лобби — одной публикацией через 1,2 с. «Пульс» — только во время
+     *    «Задания Деда Мороза» (таблица дольше минуты, а без вестей 60 с quiz.html пишет «Нет связи»): задание — 2 публикации
+     *    (начало, конец) и по одной раз в 30 с, пока оно на экране (до 90 с — ещё 2; пауза и «Продолжить» — ещё 2).
+     *    За игру: 10 вопросов — ~25 (с двумя заданиями ~29–33), 20 вопросов — ~47 (с четырьмя ~55–63): 2 на вопрос + таблицы +
+     *    итоги + «closed» + лобби; лимит ntfy — 250 сообщений в сутки и 60 запросов разом с адреса, потом 1 в 5 с (проверка
+     *    browser-smoke --quiz-net — 45 и 60 — идёт без заданий). Вопрос уходит сразу с go — через сколько мс
      *    открыть кнопки (считается в момент каждой попытки); на ТВ он и так виден во время «3‑2‑1».
      *  • Публикуем сначала на adminforge, hostux, envs, ntfy.sh последним (QZ_POST: ntfy.sh не берёт публикацию из браузера);
      *    403/429 — сервер отдыхает минуту; все отказали — ещё круг через 1,5, 4 и 8 с, только потом «связь потеряна».
@@ -12477,6 +12480,16 @@ var BSStream = (function () {
         quizTtsGo(e);
         return e;
     }
+    /** Фраза больше не нужна (ведущий перешёл к другому заданию): ещё не озвучена — запросов по ней больше нет: из очереди «впрок» —
+     *  вон, запасной моделью после 429 её не просят, пришедший звук выбрасывается (ревью logic-1). Готовые и закреплённые остаются. */
+    function quizTtsForget(text) {
+        var Z = qz(), e = text && Z.tts[text], i;
+        if (!e || e.pin || e.st !== 'load') return;
+        i = Z.tq.indexOf(e); if (i >= 0) Z.tq.splice(i, 1);
+        e.lowQ = false;
+        quizFree(e);                                                  // dropped: цепочка моделей встанет (quizTtsGo → next)
+        delete Z.tts[text];                                           // понадобится снова — свежий запрос, а не «неудачная» на минуту
+    }
     /** 429: на сколько отложить модель. Дневная квота (quotaId …PerDay…) — на час (сбросится в полночь по Тихоокеанскому
      *  времени), минутная — сколько сказал сервер (RetryInfo.retryDelay «34s»), без него — минута. */
     function quizRetryMs(j) {
@@ -12659,15 +12672,21 @@ var BSStream = (function () {
     /* --- «Задание Деда Мороза» (владелец 2026-12-31: «Надо еще в викторину добавить идеи для гостей») ---
      * Между вопросами — игра для гостей: в игре из 10 вопросов перед 4-м и 8-м (QZ_TASK_AT; не на таблице и не перед последним ×2)
      * рулетка с именами (~2 с, тиканье) выбирает гостя, Дед Мороз голосом даёт ему весёлое задание («Тимур, прочитай Деду Морозу
-     * стишок!»). Кому — тихо по очереди: у кого меньше заданий за вечер; первое задание игры — ребёнку («Ребёнок» на телефоне,
-     * первое детское за вечер — стишок); потом у кого меньше очков (вслух не говорим). При 1–4 телефонах 2-е задание — для всех
-     * (и для гостей без телефона). ОК — справился: ему +500, всем — по +200: очки за смелость, без оценки (отказ тоже считается);
-     * вправо — другое задание, влево — другой гость (ушёл на кухню, играет из другого дома, стесняется); «Назад» — пауза; само
-     * кончается через 90 с. Телефоны в это время видят таблицу (фаза board: quiz.html и служба не меняются). Тексты свои:
+     * стишок!»). Кому — тихо по очереди: у кого меньше заданий и пропусков за вечер; первое задание игры — ребёнку («Ребёнок» на
+     * телефоне; первое детское задание вечера — стишок, раз за вечер); потом у кого меньше очков (вслух не говорим). При 1–4
+     * телефонах 2-е задание — для всех («Дорогие гости!», и для гостей без телефона). ОК — справился: ему +500, всем — по +200: очки
+     * за смелость, без оценки (отказ тоже считается); вправо — другое задание, влево — другой гость (ушёл на кухню, играет из другого
+     * дома, стесняется — пропуск, в следующий раз он не первый); голос — задание, на котором ведущий остановился; «Назад» — пауза;
+     * само кончается через 90 с. Телефоны в это время видят таблицу (фаза board: quiz.html и служба не меняются). Тексты свои:
      * повелительное наклонение, без рода, сидя или на месте за 30–60 с, без реквизита и «взрослого»; в каждом списке треть —
      * пожелания и комплименты для стеснительных; «изобрази» — загаданное в уме, слово на ТВ не показываем.
      * Выключатель: строка лобби «Задания гостям» (localStorage bs_quiz_task = 'false'). */
     var QZ_TASK = 'bs_quiz_task', QZ_TASK_AT = [3, 7, 12, 17], QZ_TASK_PTS = 500, QZ_TASK_ALL = 200, QZ_TASK_MAX = 90000, QZ_TASK_GUARD = 1500, QZ_TASK_BEAT = 30000;
+    // ревью 2026-12-31: голос нового задания — через 0,6 с после последнего «вправо/влево» (бесплатный ключ Gemini даёт мало запросов
+    // в минуту); «+500 очков за смелость!» — не меньше 3,5 с и без голоса; после конца задания ОК 1,2 с не принимается (дребезг пульта)
+    var QZ_TASK_SAY_MS = 600, QZ_TASK_SHOW = 3500, QZ_TASK_DONE_GUARD = 1200;
+    var QZ_TASK_WHO_ALL = 'Дорогие гости!';   // задание для всех — на экране вместо имени и в голосе одно обращение (правило 15)
+    var QZ_POEM = 'bs_quiz_poem';             // вечер, когда стишок уже был: 'ГГГГ-ММ-ДД' (вечер кончается в 6 утра)
     var QZ_SPIN = [70, 70, 80, 90, 100, 120, 140, 170, 210, 260, 330, 420];   // шаги рулетки, мс: ~2 с, всё медленнее
     var QZ_SAY_DONE_ALL = 'Все молодцы! Дед Мороз дарит всем по двести очков!';
     var QZ_TASKS = {
@@ -12722,13 +12741,17 @@ var BSStream = (function () {
     function quizTaskAt(i, n) { return QZ_TASK_AT.indexOf(i) >= 0 && i % 5 !== 0 && i < n - 1; }
     /** k-е задание игры (с 0) при n игроках — для всех: 2-е при 1–4 телефонах; при 5–8 — каждому своё (выйдет больше людей). */
     function quizTaskGroup(k, n) { return k === 1 && n <= 4; }
-    /** Кому задание: из не исключённых (ex) — у кого меньше заданий за вечер (p.tk); первое задание игры (first) — ребёнку, если
-     *  такие есть среди них; дальше — у кого меньше очков (тихо подтягиваем отстающего); равные — rnd(n), по умолчанию quizRnd. pid или ''. */
+    /** Кому задание: из не исключённых (ex) — у кого меньше ходов за вечер: заданий (p.tk) и пропусков (p.sk — «влево — другой
+     *  игрок»: пропущенного не зовут первым и в следующий раз, ревью spec-2); из них — кого реже пропускали; первое задание игры
+     *  (first) — ребёнку, если такие есть среди них; дальше — у кого меньше очков (тихо подтягиваем отстающего); равные — rnd(n),
+     *  по умолчанию quizRnd. pid или ''. */
     function quizTaskWho(pl, first, ex, rnd) {
-        var c = [], m = Infinity, i, k;
+        var c = [], m = Infinity, i, k, hod = function (p) { return (p.tk || 0) + (p.sk || 0); };
         ex = ex || []; rnd = rnd || quizRnd;
-        for (i = 0; i < pl.length; i++) if (pl[i] && ex.indexOf(pl[i].pid) < 0) { c.push(pl[i]); m = Math.min(m, pl[i].tk || 0); }
-        c = c.filter(function (p) { return (p.tk || 0) === m; });
+        for (i = 0; i < pl.length; i++) if (pl[i] && ex.indexOf(pl[i].pid) < 0) { c.push(pl[i]); m = Math.min(m, hod(pl[i])); }
+        c = c.filter(function (p) { return hod(p) === m; });
+        m = Infinity; for (i = 0; i < c.length; i++) m = Math.min(m, c[i].sk || 0);
+        c = c.filter(function (p) { return (p.sk || 0) === m; });
         if (first) { k = c.filter(function (p) { return !!p.kid; }); if (k.length) c = k; }
         m = Infinity; for (i = 0; i < c.length; i++) m = Math.min(m, +c[i].s || 0);
         c = c.filter(function (p) { return (+p.s || 0) === m; });
@@ -12736,24 +12759,31 @@ var BSStream = (function () {
         k = c.length > 1 ? rnd(c.length) | 0 : 0;
         return c[k >= 0 && k < c.length ? k : 0].pid;
     }
-    /** Номер текста из list: poem — стишок (0), если его ещё не было; иначе — случайный ещё не бывший (used — {номер: 1}, отмечаем
-     *  сразу); все были — память этого списка с нуля. */
-    function quizTaskText(list, used, rnd, poem) {
-        var free = [], i, k;
+    /** Номер текста из list — случайный из ещё не бывших за вечер (used — {номер: 1}). Выбор не отмечает: отмечает показ (taskSeen),
+     *  иначе задание, которое так и не показали (куранты, «Закончить»), сгорало бы (ревью logic-3). kid — детский список: стишок (0)
+     *  случайно не выпадает, он раз за вечер (quizPoemDue); avoid — номер, что сейчас на экране («вправо» — не то же). Все были —
+     *  память этого списка с нуля (стишок она не возвращает). */
+    function quizTaskText(list, used, rnd, kid, avoid) {
+        var free = [], i, k, n0 = kid ? 1 : 0;
         rnd = rnd || quizRnd;
-        if (poem && !used[0]) { used[0] = 1; return 0; }
-        for (i = 0; i < list.length; i++) if (!used[i]) free.push(i);
-        if (!free.length) { for (k in used) if (used.hasOwnProperty(k)) delete used[k]; for (i = 0; i < list.length; i++) free.push(i); }
+        for (i = n0; i < list.length; i++) if (!used[i] && i !== avoid) free.push(i);
+        if (!free.length) { for (k in used) if (used.hasOwnProperty(k)) delete used[k]; for (i = n0; i < list.length; i++) if (i !== avoid) free.push(i); }
+        if (!free.length) return avoid >= n0 ? avoid : n0;                  // в списке один текст
         k = rnd(free.length) | 0;
-        i = free[k >= 0 && k < free.length ? k : 0];
-        used[i] = 1;
-        return i;
+        return free[k >= 0 && k < free.length ? k : 0];
     }
+    /** Вечер по часам ТВ — дата 'ГГГГ-ММ-ДД'; до 6 утра — вчерашняя (праздник после полуночи — тот же вечер). */
+    function quizEvening(ms) { var d = new Date(ms - 21600000), z = function (n) { return (n < 10 ? '0' : '') + n; }; return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()); }
+    /** Стишок — первому детскому заданию вечера, один раз (ревью spec-1, ui-3): память в localStorage — вторая игра того же вечера и
+     *  новое открытие экрана его не повторяют, следующий вечер — снова. */
+    function quizPoemDue(ms) { return lsGet(QZ_POEM) !== quizEvening(ms); }
+    function quizPoemSeen(ms) { lsSet(QZ_POEM, quizEvening(ms)); }
     /** Задание голосом: «Тимур, прочитай Деду Морозу стишок!»; без падежей — по цвету («Фиолетовый игрок, покажи…»): имя с телефона
-     *  в речь не идёт, как в quizPhrase. p = null — для всех: «Задание для всех! …». */
+     *  в речь не идёт, как в quizPhrase. p = null — для всех: «Дорогие гости! …» — то же обращение, что на экране; не «Задание для
+     *  всех!»: следом за «Задание от Деда Мороза!» слово звучало дважды подряд (ревью spec-3, правило 15). */
     function quizTaskSay(p, text) {
         var who;
-        if (!p) return 'Задание для всех! ' + text;
+        if (!p) return QZ_TASK_WHO_ALL + ' ' + text;
         who = quizCasesOk(p.cs) ? p.cs.им : (QZ_CNAME[p.c] || 'новый') + ' игрок';
         return who.charAt(0).toUpperCase() + who.slice(1) + ', ' + text.charAt(0).toLowerCase() + text.slice(1);
     }
@@ -13069,8 +13099,8 @@ var BSStream = (function () {
         var self = this, html = div('bs-qz'), dead = false;
         var E = {}, G = { ph: 'boot', pl: [], seq: 0, gen: '', secret: karRnd(24), port: 0, ip: '', lan: false, off: 0, rtt: 1e9, qs: [], i: 0, n: 0, cur: null, kick: [], pushN: 0, pollBad: 0, lost: false, chimed: false, set: 'ny', N: 10, plAt: 0, fb: 0,
             topic: 'lampa-qz-' + karRnd(24), net: null, mode: '', page: 0, wait: false, lanOk: false, netV: 0, pubN: 0, netKick: {}, netRate: {}, why: '',
-            task: null, taskN: 0, taskNext: null, taskUsed: { kid: {}, adult: {}, all: {} }, taskBeat: 0 };   // «Задание Деда Мороза»: текущее, номер в игре, выбранное заранее, бывшие тексты за вечер
-        var timers = { poll: 0, step: 0, next: 0, cnt: 0, fit: 0, lob: 0, mel: 0, tk: 0 }, area = 'set', fEl = null, dataD = null, menuOpen = false, menuAct = null, setsC = null, fitQr = true;
+            task: null, taskN: 0, taskNext: null, taskUsed: { kid: {}, adult: {}, all: {} }, taskBeat: 0, poem: false };   // «Задание Деда Мороза»: текущее, номер в игре, выбранное заранее, показанные тексты за вечер, стишок уже был
+        var timers = { poll: 0, step: 0, next: 0, cnt: 0, fit: 0, lob: 0, mel: 0, tk: 0, tv: 0 }, area = 'set', fEl = null, dataD = null, menuOpen = false, menuAct = null, setsC = null, fitQr = true;
         this.create = function () { try { build(); } catch (e) { log('викторина:', e && e.message); } return this.render(); };
         this.render = function (js) { return js ? html : $(html); };
         function flip(el, c, on) { if (!el) return; var has = (' ' + el.className + ' ').indexOf(' ' + c + ' ') >= 0; if (has === !!on) return; el.className = on ? el.className + ' ' + c : (' ' + el.className + ' ').replace(' ' + c + ' ', ' ').replace(/^\s+|\s+$/g, ''); }
@@ -13471,7 +13501,7 @@ var BSStream = (function () {
             var n = typeof m.n === 'string' ? m.n.replace(/[\u0000-\u001f<>&"`]/g, '').slice(0, 20) : '', p, c = m.c | 0;   // апостроф остаётся (O'tkir)
             if (typeof m.pid !== 'string' || !n || byPid(m.pid) || G.pl.length >= QZ_MAX) return;
             if (c < 0 || c >= QZ_COLORS.length) c = 0;
-            p = { pid: m.pid, n: n, c: c, kid: m.kid === true, s: 0, cs: null, net: m.net === true, tok: m.net === true ? m.tok : '', tk: 0 };   // tk — заданий Деда Мороза за вечер
+            p = { pid: m.pid, n: n, c: c, kid: m.kid === true, s: 0, cs: null, net: m.net === true, tok: m.net === true ? m.tok : '', tk: 0, sk: 0 };   // tk — заданий Деда Мороза за вечер, sk — пропусков («влево»)
             G.pl.push(p);
             try { Lampa.Noty.show(karEsc(n + ' — в игре')); } catch (e) {}
             quizSfx('join');
@@ -13651,20 +13681,28 @@ var BSStream = (function () {
         function boardTick() { clearTimeout(timers.step); if (dead || G.ph !== 'board') return; paint(); timers.step = setTimeout(boardTick, 1000); }
 
         /* --- «Задание Деда Мороза» между вопросами --- */
-        /** k-е задание игры (с 0): для всех или игроку (quizTaskWho: меньше заданий за вечер → первое — ребёнку → меньше очков). */
+        /** k-е задание игры (с 0): для всех или игроку (quizTaskWho: меньше ходов за вечер → реже пропускали → первое — ребёнку → меньше очков). */
         function taskPick(k) {
             var w = quizTaskGroup(k, G.pl.length) ? '*' : quizTaskWho(G.pl, k === 0, [], quizRnd);
-            return taskFor({ ex: [], landed: false, done: false, at: 0 }, w || '*', k === 0);
+            return taskFor({ ex: [], landed: false, done: false, at: 0 }, w || '*');
         }
-        /** Задание t — игроку pid ('*' — для всех): список по игроку, текст (стишок — первому детскому заданию игры), фраза ведущего. */
-        function taskFor(t, pid, first) {
-            var p = pid === '*' ? null : byPid(pid), kind = p ? (p.kid ? 'kid' : 'adult') : 'all', list = QZ_TASKS[kind], used = G.taskUsed[kind], i;
-            i = quizTaskText(list, used, quizRnd, first && kind === 'kid');
-            if (list[i] === t.text && list.length > 1) i = quizTaskText(list, used, quizRnd, false);   // «другое задание» — не то же (память списка только что с нуля)
+        /** Задание t — игроку pid ('*' — для всех): список по игроку, текст, фраза ведущего. Стишок — первому детскому заданию вечера (раз
+         *  за вечер, и через «влево» тоже; память — quizPoemDue); иначе случайный из ещё не показанных, не тот, что на экране. */
+        function taskFor(t, pid) {
+            var p = pid === '*' ? null : byPid(pid), kind = p ? (p.kid ? 'kid' : 'adult') : 'all', list = QZ_TASKS[kind], i;
+            i = kind === 'kid' && !G.poem && quizPoemDue(Date.now()) && t.text !== list[0] ? 0 : quizTaskText(list, G.taskUsed[kind], quizRnd, kind === 'kid', list.indexOf(t.text));
             t.pid = p ? p.pid : '*'; t.kind = kind; t.text = list[i]; t.say = quizTaskSay(p, t.text);
             return t;
         }
-        /** Перед следующим вопросом задание — выбрать и озвучить заранее (очки за ответ уже посчитаны). */
+        /** Задание показано: текст — в память вечера (не повторится, пока список не кончится); стишок — раз за вечер (G.poem — если
+         *  localStorage не пишется). Выбор заранее (taskPrep) не отмечает ничего: задание, которое так и не показали, не сгорает. */
+        function taskSeen(t) {
+            var list = QZ_TASKS[t.kind], i = list ? list.indexOf(t.text) : -1;
+            if (i < 0) return;
+            G.taskUsed[t.kind][i] = 1;
+            if (t.kind === 'kid' && i === 0) { G.poem = true; quizPoemSeen(Date.now()); }
+        }
+        /** Перед следующим вопросом задание — выбрать и озвучить заранее (очки за ответ уже посчитаны; показом это не считается). */
         function taskPrep() {
             if (!quizTaskOn() || !quizTaskAt(G.i + 1, G.qs.length)) return;
             G.taskNext = taskPick(G.taskN);
@@ -13686,30 +13724,33 @@ var BSStream = (function () {
             taskSpin(t, 0);
             paint();
         }
-        /** Рулетка имён (~2 с, тиканье на каждом шаге): имя — цветом игрока, последний шаг — на выбранном. Для всех или один игрок —
+        /** Рулетка имён (~2 с, тиканье на каждом шаге): имя — цветом игрока, последний шаг — на выбранном. Круг — игроки на старте
+         *  рулетки (t.sp): телефон, вошедший во время неё, последнее имя не сдвигает (ревью logic-4, ui-2). Для всех или один игрок —
          *  без рулетки. Имена — только текстом (txt): они приходят с телефонов. */
         function taskSpin(t, k) {
-            var n = G.pl.length, i, p;
+            var i, p;
             clearTimeout(timers.tk);
             if (dead || G.task !== t || G.ph !== 'task' || t.landed) return;
             if (!k) {
-                for (i = 0; i < n && G.pl[i].pid !== t.pid; i++) {}
-                if (t.pid === '*' || n < 2 || i >= n) return taskLand(t);
-                t.si = ((i - (QZ_SPIN.length - 1)) % n + n) % n;
+                t.sp = G.pl.slice();
+                for (i = 0; i < t.sp.length && t.sp[i].pid !== t.pid; i++) {}
+                if (t.pid === '*' || t.sp.length < 2 || i >= t.sp.length) return taskLand(t);
+                t.si = ((i - (QZ_SPIN.length - 1)) % t.sp.length + t.sp.length) % t.sp.length;
             }
-            p = G.pl[(t.si + k) % n];
+            p = t.sp[(t.si + k) % t.sp.length];
             if (!p) return taskLand(t);
             txt(E.pauseT, p.n); E.pauseT.style.color = QZ_COLORS[p.c] || QZ_COLORS[0];
             quizSfx('tick', k === QZ_SPIN.length - 1);
             timers.tk = setTimeout(function () { if (k + 1 < QZ_SPIN.length) taskSpin(t, k + 1); else taskLand(t); }, QZ_SPIN[k]);
         }
-        /** Рулетка встала: имя (или «Все вместе!») и задание на экране; ведущий читает его следом за «Задание от Деда Мороза!»;
-         *  музыка тише, пока гость выступает; аплодисменты — озвучить заранее. */
+        /** Рулетка встала: имя (или «Дорогие гости!») и задание на экране — оно показано (taskSeen); ведущий читает его следом за
+         *  «Задание от Деда Мороза!»; музыка тише, пока гость выступает; аплодисменты — озвучить заранее. */
         function taskLand(t) {
             var p = t.pid === '*' ? null : byPid(t.pid);
             clearTimeout(timers.tk);
             if (dead || G.task !== t || G.ph !== 'task' || t.landed || t.done) return;
-            t.landed = true; t.at = Date.now();
+            t.landed = true; t.at = Date.now(); t.sp = null;
+            taskSeen(t);
             taskPaint(t);
             appear(E.pause);
             quizSfx('ok');
@@ -13720,74 +13761,94 @@ var BSStream = (function () {
         }
         function taskPaint(t) {
             var p = t.pid === '*' ? null : byPid(t.pid);
-            txt(E.pauseT, p ? p.n : 'Все вместе!');
+            txt(E.pauseT, p ? p.n : QZ_TASK_WHO_ALL);
             E.pauseT.style.color = p ? QZ_COLORS[p.c] || QZ_COLORS[0] : '';
             txt(E.tk, t.text);
         }
-        /** Раз в секунду: подсказка («дальше через N с»), то же состояние телефонам через интернет раз в 30 с (без вестей от ТВ 60 с
-         *  quiz.html пишет «Нет связи с телевизором»; по Wi‑Fi телефоны ждут сами), через 90 с — дальше само. */
+        /** Раз в секунду: подсказка («дальше через N с»); через 90 с — дальше само; то же состояние телефонам через интернет раз в 30 с
+         *  (без вестей от ТВ 60 с quiz.html пишет «Нет связи с телевизором»; по Wi‑Fi телефоны ждут сами). Сперва 90 с, потом пульс; ближе
+         *  5 с к концу пульса нет — публикация конца задания уйдёт и так (ревью ui-4: лишняя публикация на 90-й с). */
         function taskTick(t) {
             var now = Date.now();
             clearTimeout(timers.tk);
             if (dead || G.task !== t || G.ph !== 'task' || !t.landed || t.done) return;
             if (now < t.at) t.at = now;                                       // часы ТВ отвели назад — 90 с не растягиваются
             if (now < G.taskBeat) G.taskBeat = now;
-            if (G.net && now - G.taskBeat > QZ_TASK_BEAT) { G.taskBeat = now; netPub(netSt(stOut())); }
             if (now - t.at >= QZ_TASK_MAX) return taskDone(t);
+            if (G.net && now - G.taskBeat > QZ_TASK_BEAT && QZ_TASK_MAX - (now - t.at) > 5000) { G.taskBeat = now; netPub(netSt(stOut())); }
             paint();
             timers.tk = setTimeout(function () { taskTick(t); }, 1000);
         }
         /** Справился (ОК) или вышло время: очки за смелость, без оценки (отказ тоже) — игроку +500, для всех — каждому по +200;
-         *  аплодисменты, телефоны видят новые очки; дальше — тот же вопрос, когда ведущий договорит. */
+         *  аплодисменты, телефоны видят новые очки. «+500 очков за смелость!» видно не меньше QZ_TASK_SHOW — и без голоса (у большинства
+         *  ключа нет, ревью logic-2); дальше — тот же вопрос, когда ведущий договорит. */
         function taskDone(t) {
             var p = t.pid === '*' ? null : byPid(t.pid), i;
-            clearTimeout(timers.tk);
+            clearTimeout(timers.tk); clearTimeout(timers.tv);
             if (dead || G.task !== t || G.ph !== 'task' || t.done) return;
-            t.done = true;
+            t.done = true; t.doneAt = Date.now();
             if (p) { p.s += QZ_TASK_PTS; p.tk = (p.tk || 0) + 1; }
             else if (t.pid === '*') for (i = 0; i < G.pl.length; i++) G.pl[i].s += QZ_TASK_ALL;
             txt(E.tk, p ? '+' + QZ_TASK_PTS + ' очков за смелость!' : 'Всем по +' + QZ_TASK_ALL + ' очков!');
-            quizHush(); quizTickMode(false); quizSfx('win');
+            quizHush(); quizTtsForget(t.say); quizTickMode(false); quizSfx('win');
             quizSay(quizTaskDoneSay(p));
             push();
             G.taskBeat = Date.now(); G.sayAfter = true;
-            afterVoice(ask, QZ_AFTER);
+            afterVoice(ask, QZ_TASK_SHOW);
             paint();
         }
         /** ОК: во время рулетки — сразу к заданию; задание на экране — «справился», но не раньше 1,5 с после показа или смены (двойное
-         *  нажатие не засчитывает задание раньше времени); после — следующий вопрос сразу. */
+         *  нажатие не засчитывает задание раньше времени); после — следующий вопрос сразу, но не раньше QZ_TASK_DONE_GUARD после конца:
+         *  дребезг пульта не съедает «+500 очков за смелость!» и аплодисменты (ревью ui-1). */
         function taskEnter() {
             var t = G.task, now = Date.now();
             if (!t) return ask();
-            if (t.done) { clearAll(); quizHush(); return ask(); }
+            if (t.done) { if (now >= t.doneAt && now - t.doneAt < QZ_TASK_DONE_GUARD) return; clearAll(); quizHush(); return ask(); }
             if (!t.landed) return taskLand(t);
             if (now >= t.at && now - t.at < QZ_TASK_GUARD) return;
             taskDone(t);
         }
         /** Вправо — другое задание тому же игроку (или всем). */
-        function taskSwap() { var t = G.task; if (!t || !t.landed || t.done) return; taskFor(t, t.pid, false); taskRedo(t); }
+        function taskSwap() { var t = G.task, was; if (!t || !t.landed || t.done) return; was = taskWas(t); taskFor(t, t.pid); taskRedo(t, was); }
         /** Влево — другой игрок (ушёл на кухню, играет из другого дома, стесняется): по тем же правилам, кроме уже пропущенных в этом
-         *  задании; пропущены все — снова по кругу. */
+         *  задании; пропущены все — снова по кругу. Пропущенному — пропуск (p.sk): в следующий раз его не зовут первым (ревью spec-2). */
         function taskOther() {
-            var t = G.task, w;
+            var t = G.task, w, was, p0;
             if (!t || !t.landed || t.done || t.pid === '*' || G.pl.length < 2) return;
+            was = taskWas(t);
             t.ex.push(t.pid);
             w = quizTaskWho(G.pl, false, t.ex);
             if (!w) { t.ex = [t.pid]; w = quizTaskWho(G.pl, false, t.ex); }
             if (!w) return;
-            taskFor(t, w, false);
-            taskRedo(t);
+            p0 = byPid(t.pid);
+            if (p0) p0.sk = (p0.sk || 0) + 1;
+            taskFor(t, w);
+            taskRedo(t, was);
         }
-        /** Новое задание на экране: 90 с и защита ОК — заново, прежнее ведущий не дочитывает — читает новое; аплодисменты — заранее. */
-        function taskRedo(t) {
+        /** Что было на экране до «вправо/влево»: эти фразы, если ещё не озвучены, больше не запрашиваются (ревью logic-1). */
+        function taskWas(t) { var p = t.pid === '*' ? null : byPid(t.pid); return { say: t.say, done: p ? quizTaskDoneSay(p) : '' }; }
+        /** Новое задание на экране сразу: 90 с и защита ОК — заново, прежнее ведущий не дочитывает. Голос — только задание, на котором
+         *  ведущий остановился: через QZ_TASK_SAY_MS после последнего нажатия (бесплатный ключ Gemini даёт мало запросов в минуту, лишние
+         *  оборачиваются тишиной в нужной фразе — ревью logic-1); прежние фразы, ещё не озвученные, больше не запрашиваются. */
+        function taskRedo(t, was) {
             var p = t.pid === '*' ? null : byPid(t.pid);
             t.at = Date.now();
+            taskSeen(t);
             taskPaint(t);
             appear(E.pause);
             quizHush();
+            if (was) { quizTtsForget(was.say); if (was.done !== (p ? quizTaskDoneSay(p) : '')) quizTtsForget(was.done); }
+            clearTimeout(timers.tv);
+            timers.tv = setTimeout(function () { taskVoice(t); }, QZ_TASK_SAY_MS);
+            paint();
+        }
+        /** Голос задания после «вправо/влево» — ведущий остановился на нём; аплодисменты этому игроку — заранее. */
+        function taskVoice(t) {
+            var p;
+            if (dead || qz().paused || G.task !== t || G.ph !== 'task' || !t.landed || t.done) return;
+            p = t.pid === '*' ? null : byPid(t.pid);
             quizSay(t.say);
             if (p) quizTtsPre(quizTaskDoneSay(p), { low: true, first: true });
-            paint();
         }
         /** «Продолжить игру» после паузы: то же задание тому же игроку, без рулетки; ведущий читает его снова, 90 с — заново. */
         function taskShow() {
@@ -13847,7 +13908,7 @@ var BSStream = (function () {
             setPh('lobby'); area = G.pl.length ? 'start' : 'set';
             paintLobby(); push();
         }
-        function clearAll() { clearTimeout(timers.step); clearTimeout(timers.next); clearTimeout(timers.cnt); clearTimeout(timers.mel); clearTimeout(timers.tk); }
+        function clearAll() { clearTimeout(timers.step); clearTimeout(timers.next); clearTimeout(timers.cnt); clearTimeout(timers.mel); clearTimeout(timers.tk); clearTimeout(timers.tv); }
         /** Дальше по игре — не раньше min; ведущий ещё говорит — когда договорит (+ QZ_AFTER), но не позже min + QZ_WAIT
          *  (владелец 2026-12-30: «перебивает, не заканчивая — нужна пауза»). Голоса нет — как раньше, через min. */
         function afterVoice(fn, min) {
@@ -14149,8 +14210,9 @@ var BSStream = (function () {
             final: function (sc) { G.pl.forEach(function (p) { p.s = sc[p.pid] || 0; }); final(); },   // итоги с заданными очками (раскладка пьедестала)
             // задание Деда Мороза сейчас (с вопроса или ответа; дальше — следующий вопрос, не последний ×2)
             task: function () { if ((G.ph !== 'q' && G.ph !== 'rev') || G.i + 2 >= G.qs.length) return false; clearAll(); quizHush(); if (G.ph === 'q') G.cur = null; G.i++; task(); return true; },
+            join: function (m) { onJoin(m || {}); return !!(m && byPid(m.pid)); },   // вход телефона в любой момент (например, во время рулетки)
             pick: function (v) { var f = menuAct; if (!menuOpen || !f) return false; menuAct = null; try { Lampa.Select.close(); } catch (e) {} f(v); return true; }, state: function () { var c = G.cur; return { ph: G.ph, area: area, pl: G.pl.length, i: G.i, n: G.qs.length, lan: G.lan, net: !!G.net, mode: G.mode, wait: G.wait, url: qrUrl(), pubN: G.pubN, fb: G.fb,
-            cur: c ? { n: c.n, c: c.c, q: c.q.q, a: c.a.slice(), opened: !!c.opened, res: c.res, fast: c.fast, x2: !!c.x2, mel: c.mel ? c.mel.id : '' } : null, scores: G.pl.map(function (p) { return { n: p.n, s: p.s, pid: p.pid }; }),
+            cur: c ? { n: c.n, c: c.c, q: c.q.q, a: c.a.slice(), opened: !!c.opened, res: c.res, fast: c.fast, x2: !!c.x2, mel: c.mel ? c.mel.id : '' } : null, scores: G.pl.map(function (p) { return { n: p.n, s: p.s, pid: p.pid, tk: p.tk || 0, sk: p.sk || 0 }; }),
             task: G.task ? { pid: G.task.pid, kind: G.task.kind, text: G.task.text, landed: !!G.task.landed, done: !!G.task.done } : null }; } };
     }
     /** Уйти с экрана: Lampa восстановила «Викторину» одну (перезапуск) — «Назад» на главную «Стрима», а не «Выход» (тестер). */
@@ -15775,7 +15837,8 @@ var BSStream = (function () {
             net: { on: quizNetOn, parse: quizNetParse, time: quizNetTime, rate: quizNetRate, msg: quizNetMsg, name: quizNetName, bytes: quizBytes, PAGES: QZ_PAGES, GRACE: QZ_NET_GRACE, MAX: QZ_MSG_MAX, POST: QZ_POST, BACKOFF: QZ_BACKOFF, go: quizNetGo },
             mel: { list: QZ_MEL, qs: quizMelQs, mix: quizMelMix, play: quizMelPlay, stop: quizMelStop, n: quizMelN, pos: quizMelPos, dur: quizMelDur, hold: quizMelHold, Q: QZ_MEL_Q, SAY: QZ_SAY_MEL, audio: function () { return QA; },
                 st: function () { var A = QA; return { on: !!(A && A.tg), mu: A ? A.mu.gain.value : -1, ac: A ? String(A.c.state) : '' }; } },
-            task: { at: quizTaskAt, group: quizTaskGroup, who: quizTaskWho, text: quizTaskText, say: quizTaskSay, done: quizTaskDoneSay, hi: quizTaskHi, on: quizTaskOn, list: QZ_TASKS, AT: QZ_TASK_AT, PTS: QZ_TASK_PTS, ALL: QZ_TASK_ALL, MAX: QZ_TASK_MAX, GUARD: QZ_TASK_GUARD, DONE_ALL: QZ_SAY_DONE_ALL } },
+            task: { at: quizTaskAt, group: quizTaskGroup, who: quizTaskWho, text: quizTaskText, say: quizTaskSay, done: quizTaskDoneSay, hi: quizTaskHi, on: quizTaskOn, list: QZ_TASKS, AT: QZ_TASK_AT, PTS: QZ_TASK_PTS, ALL: QZ_TASK_ALL, MAX: QZ_TASK_MAX, GUARD: QZ_TASK_GUARD, DONE_ALL: QZ_SAY_DONE_ALL,
+                evening: quizEvening, poemDue: quizPoemDue, poemSeen: quizPoemSeen, POEM: QZ_POEM, SAY_MS: QZ_TASK_SAY_MS, SHOW: QZ_TASK_SHOW, DONE_GUARD: QZ_TASK_DONE_GUARD, WHO_ALL: QZ_TASK_WHO_ALL } },
         _svc: { list: SERVICES, colls: COLLS, ny: NY, nyPath: nyPath, nyData: nyData, nyDataRow: nyDataRow, nyPlay: nyPlay, NY_URLS: NY_URLS, kar: { st: kar, open: karOpen, data: karData, prep: karPrep, play: karPlay, warm: karWarm, warmOff: karWarmOff, started: karStarted, time: karTime, urls: karUrls, Screen: KaraokeScreen, COMP: C_KAR, fold: karFold, findText: karFindText, guestMsg: karGuestMsg, room: karRoom, sync: karSync, guestOff: karGuestOff, guestShow: karGuestShow, resume: karGuestResume, roomRec: karRoomRec, lanOn: karLanOn, lanOff: karLanOff, lanPoll: karLanPoll }, kindName: KIND_NAME, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, billRow: svcBillRow, chart: { data: chartData, row: chartRow, fresh: chartFresh, ok: chartOk, URLS: CHART_URLS, KEY: CHART_KEY, TTL: CHART_TTL, OLD: CHART_OLD }, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
             pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, ghostWatch: tabGhostWatch, ghostTick: tabGhostTick, ghostDrop: tabGhostDrop, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep,
             secs: SECS, secList: secList, secOpen: secOpen, isSection: svcIsSection, logoUrl: svcLogoUrl },

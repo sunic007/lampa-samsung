@@ -3371,6 +3371,10 @@ async function quizSmoke(width) {
         if (width === 1920 || width === 1280) {
             const until = async (f, ms) => { const end = Date.now() + ms; for (;;) { const v = await f(); if (v || Date.now() >= end) return v; await page.waitForTimeout(100); } };
             const tk = async () => { const x = await scr(); return x && x.task; };
+            let plEnd = 4;                                             // игроков в лобби после заданий (+ «Гость», вошедший во время рулетки)
+            // ОК и сторож в странице одним вызовом: сколько мс прошло до следующего вопроса (точно, без ожиданий проверки между ними)
+            const okHold = () => page.evaluate(() => { const s = window.BSStream._quiz.cur(), t0 = Date.now(); window.__qzHold = 0; s.bs.enter();
+                const iv = setInterval(() => { const x = window.BSStream._quiz.cur(); if (!x || x.bs.state().ph === 'q') { window.__qzHold = Date.now() - t0; clearInterval(iv); } }, 40); });
             const dom = () => page.evaluate(() => { const g = s => { const e = document.querySelector(s); return e ? e.textContent : ''; }; return { pt: g('.bs-qz__pt'), tk: g('.bs-qz__tk'), hint: g('.bs-qz__hint'), sub: g('.bs-qz__sub') }; });
             const row = () => page.evaluate(() => { const r = document.querySelector('.bs-qz__row.focus'), k = r && r.querySelector('.bs-qz__rk'), v = r && r.querySelector('.bs-qz__rv');
                 return { k: k ? k.textContent : '', v: v ? v.textContent : '', cut: !k || k.scrollWidth > k.clientWidth + 1, ls: localStorage.getItem('bs_quiz_task'), hint: document.querySelector('.bs-qz__hint').textContent }; });
@@ -3416,13 +3420,35 @@ async function quizSmoke(width) {
                 await fit('задание', ['.bs-qz__pause'], { h: 0.15, gap: 0.5 });
                 rep.steps.push({ taskFont: await page.evaluate(() => ['.bs-qz__pt', '.bs-qz__tk', '.bs-qz__hint'].map(s => parseFloat(getComputedStyle(document.querySelector(s)).fontSize))) });
                 if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-task-' + width + '.png') });
-                // вправо — другое задание тому же; влево — другой игрок
-                await key('right'); await page.waitForTimeout(150);
+                // стишок показан — память вечера (localStorage bs_quiz_poem): вторая игра того же вечера его не повторит (ревью spec-1)
+                const poemMem = await page.evaluate(() => { const T = window.BSStream._quiz.task; return [localStorage.getItem('bs_quiz_poem'), typeof T.evening === 'function' ? T.evening(Date.now()) : '?']; });
+                if (!poemMem[0] || poemMem[0] !== poemMem[1]) fail(name + ': стишок показан, а память вечера не записана (' + JSON.stringify(poemMem) + ')');
+                // вправо ×4 подряд — новое задание на экране сразу, голос — одно задание, на котором остановились (ревью logic-1, P2:
+                // бесплатный ключ Gemini даёт мало запросов в минуту — лишние оборачиваются тишиной в нужной фразе)
+                const TL = await page.evaluate(() => { const L = window.BSStream._quiz.task.list; return [].concat(L.kid, L.adult, L.all); });
+                const lc = s => s.charAt(0).toLowerCase() + s.slice(1), isSay = x => TL.some(s => x.endsWith(lc(s)) || x.endsWith(s));
+                const nR = gem.tts.length, seenR = [];
+                for (let k = 0; k < 4; k++) { await key('right'); seenR.push(await page.evaluate(() => document.querySelector('.bs-qz__tk').textContent)); }
                 const T2 = await tk(), d2 = await dom();
-                if (!T2 || T2.pid !== T1.pid || T2.text === T1.text || d2.tk !== T2.text || !T2.landed || T2.done) fail(name + ': вправо — не другое задание тому же игроку (' + JSON.stringify([T1, T2]) + ')');
-                await key('left'); await page.waitForTimeout(150);
-                const T3 = await tk(), d3 = await dom(), n3 = ((await scr()).scores.find(x => x.pid === (T3 && T3.pid)) || {}).n;
-                if (!T3 || !T2 || T3.pid === T2.pid || T3.pid === '*' || !n3 || d3.pt !== n3 || d3.tk !== T3.text) fail(name + ': влево — не другой игрок (' + JSON.stringify([T2, T3, d3]) + ')');
+                await page.waitForTimeout(1400);                       // голос — через 0,6 с после последнего нажатия
+                const sayR = gem.tts.slice(nR).filter(isSay), wantR = T2 ? 'Фиолетовый игрок, ' + lc(T2.text) : '';
+                rep.steps.push({ taskRight: { seen: seenR.map(x => x.slice(0, 30)), say: sayR } });
+                if (!T2 || T2.pid !== T1.pid || T2.text === T1.text || d2.tk !== T2.text || !T2.landed || T2.done || new Set(seenR).size < 4 || seenR.indexOf(T1.text) >= 0)
+                    fail(name + ': вправо — не новое задание тому же игроку сразу на экране (' + JSON.stringify([T1, T2, seenR]) + ')');
+                if (sayR.length !== 1 || sayR[0] !== wantR) fail(name + ': вправо ×4 — голос заказан не один раз или не последнему заданию (' + JSON.stringify(sayR) + ', ждём «' + wantR + '»)');
+                // влево ×2 подряд — другой игрок; голос и аплодисменты заранее — только последнему; пропущенным — пропуск (sk): в следующий
+                // раз их не зовут первыми (ревью spec-2)
+                const nL = gem.tts.length;
+                await key('left'); const Tm = await tk();
+                await key('left');
+                const T3 = await tk(), d3 = await dom(), s3 = await scr(), n3 = (s3.scores.find(x => x.pid === (T3 && T3.pid)) || {}).n;
+                await page.waitForTimeout(1400);
+                const sayL = gem.tts.slice(nL).filter(isSay), appL = gem.tts.slice(nL).filter(x => /^Аплодисменты/.test(x));
+                const skOf = pid => (s3.scores.find(x => x.pid === pid) || {}).sk, skA = skOf(T1.pid), skM = skOf(Tm && Tm.pid);
+                rep.steps.push({ taskLeft: { mid: Tm && Tm.pid, to: T3 && T3.pid, say: sayL, app: appL, sk: [skA, skM] } });
+                if (!T3 || !Tm || Tm.pid === T1.pid || T3.pid === Tm.pid || T3.pid === T1.pid || T3.pid === '*' || !n3 || d3.pt !== n3 || d3.tk !== T3.text) fail(name + ': влево — не другой игрок (' + JSON.stringify([T2, Tm, T3, d3]) + ')');
+                if (sayL.length !== 1 || !T3 || !sayL[0].endsWith(lc(T3.text)) || appL.length > 1) fail(name + ': влево ×2 — голос не только последнему игроку (' + JSON.stringify(sayL.concat(appL)).slice(0, 300) + ')');
+                if (skA !== 1 || skM !== 1) fail(name + ': пропущенные «влево» без пропуска (sk: ' + skA + ', ' + skM + ')');
                 // «Назад» — пауза (телефоны: «Пауза»), «Продолжить» — тот же игрок и текст, без рулетки
                 await key('back'); await page.waitForTimeout(300);
                 const h = await scr(), phH = await until(() => phones[0].st && phones[0].st.ph === 'hold', 3000);
@@ -3436,46 +3462,82 @@ async function quizSmoke(width) {
                 const T5 = await tk();
                 if (!T5 || T5.done) fail(name + ': ОК сразу после показа задания засчитал его (защита от двойного нажатия)');
                 await page.waitForTimeout(1600);
-                await key('ok'); await page.waitForTimeout(200);
+                await okHold(); await page.waitForTimeout(80);
+                await key('ok'); await page.waitForTimeout(120);       // дребезг пульта: второе ОК через 80 мс не пропускает аплодисменты (ревью ui-1)
                 const who3 = T3 ? T3.pid : '', T6 = await tk(), s6 = await scr(), d6 = await dom(), me6 = s6.scores.find(x => x.pid === who3);
+                if (s6.ph !== 'task') fail(name + ': дребезг ОК (80 мс) пропустил «+500 очков за смелость!» — фаза ' + s6.ph);
                 if (!T6 || !T6.done || !me6 || me6.s !== 500 || s6.scores.some(x => x.pid !== who3 && x.s !== 0)) fail(name + ': ОК — не +500 тому, кто выполнил (' + JSON.stringify({ T6, scores: s6.scores }) + ')');
                 if (d6.tk !== '+500 очков за смелость!' || !/^ОК — следующий вопрос/.test(d6.hint)) fail(name + ': после ОК на экране не «+500 очков за смелость!» (' + JSON.stringify(d6) + ')');
                 const phS = await until(() => phones.every(p => p.st && p.st.ph === 'board' && p.st.res && p.st.res[who3] && p.st.res[who3].s === 500 && p.st.res[who3].pl === 1), 3000);
                 if (!phS) fail(name + ': телефоны не видят +500 и 1 место у выполнившего (' + JSON.stringify(phones[0].st && phones[0].st.res) + ')');
                 const sayDone = await until(() => gem.tts.slice(nT0).some(x => /^Аплодисменты(!| [^!]+!) Дед Мороз дарит пятьсот очков!$/.test(x)), 3000);
                 if (!sayDone) fail(name + ': аплодисменты не заказаны голосу');
-                // дальше — следующий вопрос (тот, перед которым было задание) не позже 13 с
-                const sQ = await until(async () => { const x = await scr(); return x && x.ph === 'q' && x.cur ? x : null; }, 13000);
+                // дальше — следующий вопрос (тот, перед которым было задание): «+500 очков за смелость!» видно не меньше 3,5 с (ревью logic-2),
+                // но не позже 13 с
+                const sQ = await until(async () => { const x = await scr(); return x && x.ph === 'q' && x.cur ? x : null; }, 13000), holdDone = await until(() => page.evaluate(() => window.__qzHold), 1000);
+                rep.steps.push({ taskHold: holdDone });
+                if (sQ && holdDone < 3400) fail(name + ': «+500 очков за смелость!» на экране меньше 3,5 с (' + holdDone + ' мс)');
                 if (!sQ || sQ.i !== i0 + 1) fail(name + ': после задания не тот вопрос через 13 с (' + JSON.stringify(sQ && { ph: sQ.ph, i: sQ.i }) + ', ждём ' + (i0 + 1) + ')');
                 else {
-                    // второе задание игры при 4 игроках — для всех: без рулетки, «Все вместе!», ОК — каждому +200
+                    // второе задание игры при 4 игроках — для всех: без рулетки, «Дорогие гости!» (голос — то же обращение, без второго
+                    // «Задание» — ревью spec-3), ОК — каждому +200
                     const okG = await page.evaluate(() => window.BSStream._quiz.cur().bs.task());
                     await page.waitForTimeout(250);
                     const G1 = await tk(), dG = await dom();
-                    if (!okG || !G1 || G1.pid !== '*' || G1.kind !== 'all' || !G1.landed || dG.pt !== 'Все вместе!' || dG.tk !== G1.text || !/^ОК — молодцы, всем \+200 · вправо — другое задание/.test(dG.hint))
+                    if (!okG || !G1 || G1.pid !== '*' || G1.kind !== 'all' || !G1.landed || dG.pt !== 'Дорогие гости!' || dG.tk !== G1.text || !/^ОК — молодцы, всем \+200 · вправо — другое задание/.test(dG.hint))
                         fail(name + ': второе задание при 4 игроках — не «для всех» или с рулеткой (' + JSON.stringify({ okG, G1, dG }) + ')');
                     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-task-all-' + width + '.png') });
                     await page.waitForTimeout(1500);
                     const before = (await scr()).scores;
-                    await key('ok'); await page.waitForTimeout(200);
-                    const G2 = await tk(), after = (await scr()).scores, plus = after.length === 4 && after.every(x => { const b = before.find(y => y.pid === x.pid); return !!b && x.s === b.s + 200; });
-                    if (!G2 || !G2.done || !plus) fail(name + ': задание для всех — не по +200 каждому (' + JSON.stringify({ G2, before, after }) + ')');
-                    const sayAll = await until(() => gem.tts.slice(nT0).some(x => /^Задание для всех! /.test(x)) && gem.tts.indexOf('Все молодцы! Дед Мороз дарит всем по двести очков!') >= 0, 3000);
-                    if (!sayAll) fail(name + ': голос задания для всех не заказан (' + gem.tts.slice(nT0).join(' | ').slice(0, 300) + ')');
+                    await key('ok'); const tG = Date.now(); await page.waitForTimeout(80);
+                    await key('ok'); await page.waitForTimeout(120);   // дребезг — не пропускает «Всем по +200 очков!»
+                    const G2 = await tk(), sG2 = await scr(), after = sG2.scores, plus = after.length === 4 && after.every(x => { const b = before.find(y => y.pid === x.pid); return !!b && x.s === b.s + 200; });
+                    if (!G2 || !G2.done || !plus || sG2.ph !== 'task') fail(name + ': задание для всех — не по +200 каждому или дребезг ОК пропустил итог (' + JSON.stringify({ G2, ph: sG2.ph, before, after }) + ')');
+                    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-task-done-' + width + '.png') });
+                    // ОК после 1,2 с — следующий вопрос сразу (ведущего не ждём)
+                    await page.waitForTimeout(Math.max(0, 1350 - (Date.now() - tG)));
+                    await key('ok'); const tOk = Date.now();
+                    const sQ2 = await until(async () => { const x = await scr(); return x && x.ph === 'q' && x.cur ? x : null; }, 1500), dOk = Date.now() - tOk;
+                    if (!sQ2 || dOk > 1000) fail(name + ': ОК после «Всем по +200 очков!» (1,35 с) — не следующий вопрос сразу (' + dOk + ' мс)');
+                    const sayAll = await until(() => !!G1 && gem.tts.slice(nT0).indexOf('Дорогие гости! ' + G1.text) >= 0 && gem.tts.indexOf('Все молодцы! Дед Мороз дарит всем по двести очков!') >= 0, 3000);
+                    if (!sayAll) fail(name + ': голос задания для всех не «Дорогие гости! …» (' + gem.tts.slice(nT0).filter(isSay).join(' | ').slice(0, 300) + ')');
+                    // третье задание: голос выключен (у большинства нет ключа) — «+500 очков за смелость!» видно не меньше 3,5 с (ревью logic-2,
+                    // spec-4); во время рулетки вошёл ещё один телефон — рулетка всё равно встаёт на выбранном (ревью logic-4, ui-2)
+                    if (sQ2) {
+                        await page.evaluate(() => localStorage.setItem('bs_quiz_voice', '0'));
+                        const ok3 = await page.evaluate(() => { const b = window.BSStream._quiz.cur().bs; return !!(b.task() && typeof b.join === 'function' && b.join({ pid: 'late0001', n: 'Гость', c: 5 })); });
+                        const t3A = Date.now(); let last3 = '', land3 = 0;
+                        for (let k = 0; k < 100 && Date.now() - t3A < 5000; k++) {
+                            const x = await page.evaluate(() => ({ t: window.BSStream._quiz.cur().bs.state().task, pt: document.querySelector('.bs-qz__pt').textContent }));
+                            if (x.t && x.t.landed) { land3 = Date.now() - t3A; break; }
+                            if (x.pt) last3 = x.pt;
+                            await page.waitForTimeout(40);
+                        }
+                        const T7 = await tk(), s7 = await scr(), n7 = (s7.scores.find(x => x.pid === (T7 && T7.pid)) || {}).n;
+                        rep.steps.push({ task3: { ok3, land3, last: last3, chosen: n7, pl: s7.pl } });
+                        if (ok3) plEnd = 5;
+                        if (!ok3 || !land3 || !T7 || s7.pl !== 5 || !n7 || last3 !== n7) fail(name + ': вход во время рулетки — последнее имя рулетки не выбранный игрок (' + JSON.stringify({ ok3, land3, last: last3, chosen: n7, pl: s7.pl }) + ')');
+                        await page.waitForTimeout(1600);
+                        await okHold();
+                        const T8 = await tk(), sQ3 = await until(async () => { const x = await scr(); return x && x.ph === 'q' && x.cur ? x : null; }, 8000), hold7 = await until(() => page.evaluate(() => window.__qzHold), 1000);
+                        rep.steps.push({ task3Hold: hold7 });
+                        if (!T8 || !T8.done || !sQ3 || hold7 < 3400) fail(name + ': без голоса «+500 очков за смелость!» на экране меньше 3,5 с (' + hold7 + ' мс, ' + JSON.stringify(T8) + ')');
+                        await page.evaluate(() => localStorage.setItem('bs_quiz_voice', '1'));
+                    }
                 }
                 const tr = await page.evaluate(() => window.BSStream._quiz.voice.trace()), badCut = tr.filter((x, i) => x.ev === 'cut' && !(i > 0 && tr[i - 1].ev === 'hush'));
                 rep.steps.push({ taskVoice: { plays: tr.filter(x => x.ev === 'play').map(x => x.x.slice(0, 40)), cuts: tr.filter(x => x.ev === 'cut').length, badCut: badCut.length } });
                 if (badCut.length) fail(name + ': в задании ведущий оборван не по «замолчать»: ' + badCut.map(x => '«' + x.x + '»').join(', '));
                 if (gem.tts.some(x => /Скажи|Say |по-русски|Деда Мороза:/i.test(x))) fail(name + ': в тексте озвучки задания — указание для модели (оно звучит вслух)');
             }
-            // «Назад» → «Закончить и вернуться к игрокам» — лобби с теми же 4 игроками
+            // «Назад» → «Закончить и вернуться к игрокам» — лобби с теми же игроками (4 и «Гость», вошедший во время рулетки)
             const sB = await scr();
             if (sB && sB.ph !== 'lobby') {
                 await key('back'); await page.waitForTimeout(300);
                 const pk = await page.evaluate(() => { const x = window.BSStream._quiz.cur(); return !!(x && x.bs && x.bs.pick('lobby')); });
                 await page.waitForTimeout(400);
                 const SL2 = await scr();
-                if (!pk || !SL2 || SL2.ph !== 'lobby' || SL2.pl !== 4) fail(name + ': из задания «Закончить» — не лобби с 4 игроками (' + JSON.stringify({ pk, ph: SL2 && SL2.ph, pl: SL2 && SL2.pl }) + ')');
+                if (!pk || !SL2 || SL2.ph !== 'lobby' || SL2.pl !== plEnd) fail(name + ': из задания «Закончить» — не лобби с ' + plEnd + ' игроками (' + JSON.stringify({ pk, ph: SL2 && SL2.ph, pl: SL2 && SL2.pl }) + ')');
             }
         }
         await key('back'); await page.waitForTimeout(800);

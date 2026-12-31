@@ -18684,22 +18684,57 @@ async function serviceTests() {
                 w1 === 'k2' && w2 === 'a' && w3 === 'c' && w4 === 'k');
             t('викторина, задания: равные — по rnd (первый ' + w5 + ', последний ' + w6 + '; без rnd — любой из трёх: ' + any.size + '); исключённые не выпадают (' + w7 + '), исключены все — пусто',
                 w5 === 'a' && w6 === 'c' && w7 === 'b' && w8 === '' && any.size === 3 && [...any].every(x => /^[abc]$/.test(x)));
-            // текст: стишок (0) — первому детскому заданию; дальше без повторов, пока список не кончится; кончился — память списка с нуля
-            const L = TQ.list, used = {}, firstK = TQ.text(L.kid, used, () => 0, true), againK = TQ.text(L.kid, used, () => 0, true), picks = [firstK, againK];
-            for (let i = 2; i < L.kid.length; i++) picks.push(TQ.text(L.kid, used, undefined, false));
-            const allSeen = new Set(picks).size === L.kid.length, after = TQ.text(L.kid, used, () => 0, false), mem = Object.keys(used).length;
-            const u2 = {}, seq = []; for (let i = 0; i < 3; i++) seq.push(TQ.text(L.all, u2, () => 0, false));
-            t('викторина, задания: текст — стишок первым детским (' + firstK + ', второй раз — ' + againK + '); без повторов, пока список не кончится; кончился — память с нуля (' + after + ', помню ' + mem + ')',
-                firstK === 0 && againK !== 0 && allSeen && after >= 0 && after < L.kid.length && mem === 1 && seq.join() === '0,1,2');
+            // кому: «влево — другой игрок» — пропуск считается ходом (p.sk): пропущенного не зовут первым в следующий раз (ревью spec-2:
+            // бабушка из другого дома иначе выпадала бы каждый раз); пропущенный ребёнок — и первым в игре не он
+            const PS = (pid, s, tk, sk, kid) => Object.assign(P(pid, s, tk, kid), { sk });
+            const s1 = TQ.who([PS('g', 0, 0, 1), PS('a', 300, 1, 0), PS('b', 900, 1, 0)], false, [], () => 0);
+            const s2 = TQ.who([PS('x', 0, 0, 1), PS('y', 500, 0, 0)], false, [], () => 0);
+            const s3 = TQ.who([PS('k', 0, 0, 1, true), PS('a', 0, 1, 0)], true, [], () => 0);
+            const s4 = TQ.who([PS('g', 0, 0, 1), PS('a', 0, 2, 0)], false, [], () => 0);
+            t('викторина, задания: пропуск («влево») — как ход, пропущенного не зовут первым (' + [s1, s2, s3, s4] + ')', s1 === 'a' && s2 === 'y' && s3 === 'a' && s4 === 'g');
+            // текст: случайный из ещё не бывших; выбор НЕ отмечает — отмечает показ (taskSeen: задание, которое так и не показали, не
+            // сгорает — ревью logic-3); стишок (детский 0) случайно не выпадает — он раз за вечер; avoid — не тот, что на экране; кончились — с нуля
+            const L = TQ.list, used = {}, k0 = new Set();
+            for (let i = 0; i < 400; i++) k0.add(TQ.text(L.kid, used, undefined, true));
+            const noMark = Object.keys(used).length === 0, kidNo0 = !k0.has(0) && k0.size === L.kid.length - 1;
+            const u3 = {}; for (let i = 1; i < L.kid.length; i++) u3[i] = 1; delete u3[5];
+            const u4 = {}; for (let i = 1; i < L.kid.length; i++) u4[i] = 1;
+            const only5 = TQ.text(L.kid, u3, () => 0, true), reset = TQ.text(L.kid, u4, () => 0, true), resetMem = Object.keys(u4).length;
+            const av = new Set(); for (let i = 0; i < 200; i++) av.add(TQ.text(L.all, {}, undefined, false, 3));
+            const ad0 = new Set(); for (let i = 0; i < 400; i++) ad0.add(TQ.text(L.adult, {}, undefined, false));
+            t('викторина, задания: текст — выбор не отмечает (' + noMark + '), стишок случайно не выпадает (' + kidNo0 + '), последний свободный — ' + only5 + ', кончились — с нуля (' + reset + ', память ' + resetMem + '), не тот же, у взрослых 0 — обычный',
+                noMark && kidNo0 && only5 === 5 && reset === 1 && resetMem === 0 && !av.has(3) && av.size === L.all.length - 1 && ad0.has(0));
+            // стишок — первому детскому заданию ВЕЧЕРА, один раз (ревью spec-1, ui-3): память — localStorage bs_quiz_poem = вечер (дата;
+            // до 6 утра — вчерашняя): вторая игра того же вечера его не повторяет, следующий вечер — снова
+            const D = (y, m, d, h, mi) => new Date(y, m - 1, d, h, mi).getTime(), fnOk = typeof TQ.evening === 'function' && typeof TQ.poemDue === 'function' && typeof TQ.poemSeen === 'function';
+            const ev = fnOk ? [TQ.evening(D(2026, 12, 31, 5, 59)), TQ.evening(D(2026, 12, 31, 6, 0)), TQ.evening(D(2027, 1, 1, 2, 30)), TQ.evening(D(2027, 1, 1, 6, 0))] : [];
+            delete TX.store.bs_quiz_poem;
+            const due0 = fnOk && TQ.poemDue(D(2026, 12, 31, 21, 0)); if (fnOk) TQ.poemSeen(D(2026, 12, 31, 21, 0));
+            const due1 = fnOk && TQ.poemDue(D(2027, 1, 1, 1, 0)), due2 = fnOk && TQ.poemDue(D(2027, 1, 1, 19, 0)), mem = TX.store.bs_quiz_poem;
+            delete TX.store.bs_quiz_poem;
+            t('викторина, задания: стишок — раз за вечер (вечер до 6 утра: ' + ev.join(' ') + '; до — ' + due0 + ', после — ' + due1 + ', завтра — ' + due2 + ', память ' + mem + ')',
+                ev.join() === '2026-12-30,2026-12-31,2026-12-31,2027-01-01' && due0 === true && due1 === false && due2 === true && mem === '2026-12-31' && TQ.POEM === 'bs_quiz_poem');
             // фразы ведущего: по имени (падежи), без падежей — по цвету (имя с телефона в речь не идёт), для всех; очки словами
             const cz = { им: 'Тимур', род: 'Тимура', дат: 'Тимуру', вин: 'Тимура', тв: 'Тимуром', пол: 'м' }, tim = { n: 'Тимур', c: 4, cs: cz }, anya = { n: '<b>Аня</b>', c: 6 };
-            t('викторина, задания: фразы — «Тимур, прочитай…», «Фиолетовый игрок, покажи…», «Задание для всех! …»; «Аплодисменты Тимуру!…», без падежей — «Аплодисменты!…», всем — «…по двести очков!»',
+            t('викторина, задания: фразы — «Тимур, прочитай…», «Фиолетовый игрок, покажи…», «Дорогие гости! …»; «Аплодисменты Тимуру!…», без падежей — «Аплодисменты!…», всем — «…по двести очков!»',
                 TQ.say(tim, 'Прочитай Деду Морозу стишок!') === 'Тимур, прочитай Деду Морозу стишок!' && TQ.say(anya, 'Покажи, как пингвин ходит по скользкому льду!') === 'Фиолетовый игрок, покажи, как пингвин ходит по скользкому льду!' &&
-                TQ.say(null, 'Замрите, как ледяные фигуры, и не шевелитесь пять секунд!') === 'Задание для всех! Замрите, как ледяные фигуры, и не шевелитесь пять секунд!' &&
+                TQ.say(null, 'Замрите, как ледяные фигуры, и не шевелитесь пять секунд!') === 'Дорогие гости! Замрите, как ледяные фигуры, и не шевелитесь пять секунд!' &&
                 TQ.done(tim) === 'Аплодисменты Тимуру! Дед Мороз дарит пятьсот очков!' && TQ.done(anya) === 'Аплодисменты! Дед Мороз дарит пятьсот очков!' && TQ.done(null) === 'Все молодцы! Дед Мороз дарит всем по двести очков!' &&
                 TQ.hi() === 'Ого-го! Задание от Деда Мороза!' && !/Аня|<b>/.test(TQ.say(anya, L.kid[1]) + TQ.done(anya)));
             t('викторина, задания: очки — 500 («пятьсот» в фразе), всем — 200 («двести»); само кончается через 90 с; защита ОК 1,5 с', TQ.PTS === 500 && TQ.ALL === 200 && TQ.MAX === 90000 && TQ.GUARD === 1500 &&
                 /пятьсот/.test(TQ.done(tim)) && /двести/.test(TQ.done(null)));
+            // ревью 2026-12-31: вправо/влево — голос через ~0,6 с после последнего нажатия (logic-1); без голоса «+500 очков…» на экране не
+            // меньше 3,5 с (logic-2, spec-4); после конца задания ОК ~1,2 с не принимается — дребезг не съедает аплодисменты (ui-1)
+            t('викторина, задания: голос через ' + TQ.SAY_MS + ' мс после нажатий; «+500 очков…» не меньше ' + TQ.SHOW + ' мс; ОК после конца — не раньше ' + TQ.DONE_GUARD + ' мс',
+                TQ.SAY_MS >= 500 && TQ.SAY_MS <= 700 && TQ.SHOW >= 3500 && TQ.SHOW <= 4000 && TQ.DONE_GUARD >= 1000 && TQ.DONE_GUARD <= 1500);
+            // для всех: ведущий не говорит «Задание» два раза подряд (за «Задание от Деда Мороза!»), обращение — то же, что на экране,
+            // без повтора его слов в тексте задания (правило 15; «Все вместе!» повторялось с «Покажите все вместе…»)
+            const gw = typeof TQ.WHO_ALL === 'string' ? TQ.WHO_ALL : '', words = s => s.toLowerCase().split(/[^а-яё]+/).filter(Boolean), grep = [];
+            L.all.forEach(x => { const s = TQ.say(null, x);
+                if (s !== gw + ' ' + x) grep.push('не «' + gw + ' …»: ' + s);
+                words(gw).forEach(g => { if (words(x).indexOf(g) >= 0) grep.push('повтор «' + g + '»: ' + x); }); });
+            t('викторина, задания: для всех — «' + gw + ' …»: без второго «Задание» и без повтора слов обращения' + (grep.length ? ' — ' + grep.slice(0, 2).join('; ') : ''),
+                gw === 'Дорогие гости!' && !/^Задание/.test(TQ.say(null, L.all[0])) && !grep.length);
             // тексты (свои, вычитаны): размеры списков, длина, заглавная, повелительное наклонение, без эмодзи, без указаний для озвучки,
             // без «взрослого», без прошедшего времени после «ты» (род), «ёлочки» и тире вместо " и " - "
             const T0 = [].concat(L.kid, L.adult, L.all), emo = /[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]/u, lint = [];
@@ -18731,7 +18766,27 @@ async function serviceTests() {
         t('викторина, задания: строка лобби «Задания гостям» (‹ Вкл/Выкл ›, bs_quiz_task) после «Вопросов»; ОК защищён 1,5 с; пульс телефонам через интернет раз в 30 с',
             /\['way', 'set', 'num', 'task', 'voice', 'vol'\]/.test(src78) && /o\.push\('set', 'num', 'task', 'voice'\)/.test(src78) && /lsSet\(QZ_TASK, quizTaskOn\(\) \? 'false' : '1'\)/.test(src78) &&
             /'Задания гостям'/.test(src78) && src78.indexOf('function taskEnter') > 0 && /QZ_TASK_GUARD/.test(src78.slice(src78.indexOf('function taskEnter'), src78.indexOf('function taskEnter') + 600)) &&
-            /if \(G\.net && now - G\.taskBeat > QZ_TASK_BEAT\) \{ G\.taskBeat = now; netPub\(netSt\(stOut\(\)\)\); \}/.test(src78));
+            /if \(G\.net && now - G\.taskBeat > QZ_TASK_BEAT[^\n]*\) \{ G\.taskBeat = now; netPub\(netSt\(stOut\(\)\)\); \}/.test(src78));
+        // ревью 2026-12-31 (два Fable и тестер): швы в коде (поведение — в browser-smoke --quiz-only)
+        const fnSrc = n => { const i = src78.indexOf('function ' + n + '('); if (i < 0) return ''; const j = src78.slice(i + 10).search(/\n {4,8}(function |\/\*\*)/); return src78.slice(i, j < 0 ? i + 3000 : i + 10 + j); };
+        const fRedo = fnSrc('taskRedo'), fVoice = fnSrc('taskVoice'), fDone = fnSrc('taskDone'), fEnter = fnSrc('taskEnter'), fSpin = fnSrc('taskSpin'), fOther = fnSrc('taskOther'),
+            fTick = fnSrc('taskTick'), fLand = fnSrc('taskLand'), fPrep = fnSrc('taskPrep'), fForget = fnSrc('quizTtsForget'), fText = fnSrc('quizTaskText'), fFor = fnSrc('taskFor'), fSeen = fnSrc('taskSeen');
+        t('викторина, задания (ревью logic-1): вправо/влево — экран сразу, голос — через QZ_TASK_SAY_MS одному заданию, на котором остановились (timers.tv снимают clearAll и taskDone); прежняя фраза и аплодисменты больше не запрашиваются',
+            /timers\.tv = setTimeout\(function \(\) \{ taskVoice\(t\); \}, QZ_TASK_SAY_MS\)/.test(fRedo) && !/quizSay\(|quizTtsPre\(/.test(fRedo) && /quizTtsForget\(/.test(fRedo) &&
+            /quizSay\(t\.say\)/.test(fVoice) && /quizTtsPre\(quizTaskDoneSay\(p\)/.test(fVoice) && /G\.task !== t/.test(fVoice) &&
+            /function clearAll\(\) \{[^\n]*clearTimeout\(timers\.tv\)/.test(src78) && /clearTimeout\(timers\.tv\)/.test(fDone) &&
+            /Z\.tq\.splice/.test(fForget) && /quizFree\(e\)/.test(fForget) && /delete Z\.tts\[text\]/.test(fForget) && /e\.pin \|\| e\.st !== 'load'/.test(fForget));
+        t('викторина, задания (ревью logic-2, ui-1): «+500 очков…» — не меньше QZ_TASK_SHOW; после конца ОК не раньше QZ_TASK_DONE_GUARD',
+            /afterVoice\(ask, QZ_TASK_SHOW\)/.test(fDone) && !/afterVoice\(ask, QZ_AFTER\)/.test(fDone) && /t\.doneAt = /.test(fDone) &&
+            /if \(t\.done\) \{ if \(now >= t\.doneAt && now - t\.doneAt < QZ_TASK_DONE_GUARD\) return;/.test(fEnter));
+        t('викторина, задания (ревью logic-3, spec-1, ui-3): текст отмечается при показе (taskLand, taskRedo), не при выборе (taskPrep, quizTaskText); стишок — по памяти вечера',
+            /taskSeen\(t\)/.test(fLand) && /taskSeen\(t\)/.test(fRedo) && !!fPrep && !/taskSeen|used\[/.test(fPrep) && !!fText && !/used\[i\] = 1/.test(fText) && /quizPoemDue\(/.test(fFor) && /quizPoemSeen\(/.test(fSeen));
+        t('викторина, задания (ревью logic-4, spec-2, spec-3): рулетка — по игрокам на её старте; «влево» — пропуск (sk); на экране «для всех» — то же обращение, что в голосе',
+            /t\.sp = G\.pl\.slice\(\)/.test(fSpin) && /p = t\.sp\[\(t\.si \+ k\) % t\.sp\.length\]/.test(fSpin) && !/G\.pl\[\(t\.si/.test(fSpin) &&
+            /\.sk = \(\w+\.sk \|\| 0\) \+ 1/.test(fOther) && /tk: 0, sk: 0 \}/.test(src78) && /txt\(E\.pauseT, p \? p\.n : QZ_TASK_WHO_ALL\)/.test(src78));
+        const iMax = fTick.indexOf('QZ_TASK_MAX) return taskDone(t)'), iBeat = fTick.indexOf('netPub(');
+        t('викторина, задания (ревью ui-4): сперва 90 с, потом пульс; ближе 5 с к концу задания пульса нет (конец и так уйдёт)',
+            iMax > 0 && iBeat > iMax && /QZ_TASK_MAX - \(now - t\.at\) > 5000/.test(fTick) && /join: function \(m\)/.test(src78));
     }
     t('викторина: новый ключ — 2 минуты после QR отказ ключа не выключает голос и не помечает модели (документация: новый ключ включается до минуты, сперва 401)',
         /function quizKeyFresh\(\) \{ var d = Date\.now\(\) - \(qz\(\)\.keyAt \|\| 0\); return d >= 0 && d < 120000; \}/.test(src78) && /Z\.keyAt = Date\.now\(\)/.test(src78)
