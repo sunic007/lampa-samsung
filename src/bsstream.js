@@ -2329,6 +2329,38 @@ var BSStream = (function () {
     var COLL_ICO = { tr: 'crescent', dorama: 'fan', anime: 'sakura', ny: 'tree' };
     // «Телеканалы» и «Музыка» идут в плеере IPTV ядра (BSTv.start без него пункт не ставит) — нет его, нет и разделов
     function bsTv() { var B = window.BSTv, ok = false; try { ok = !!Lampa.Player && fn(Lampa.Player, 'iptv'); } catch (e) {} return ok && B && fn(B, 'open') ? B : null; }
+    /* «Викторина» — только там, где телефоны правда могут войти в игру (владелец 2026-12-31: «не хочу, чтобы кто не установил
+     * через твой инсталлер, а ты обновил, а там есть викторина, но они не могут подключиться»). Игроки входят через службу ТВ
+     * (service/service.js v7+ и её страница service/quiz.html), а служба приходит только с пакетом .wgt: обновление модулей
+     * с GitHub (update.js) меняет JS, но не службу. Поэтому решает версия УСТАНОВЛЕННОГО пакета — tizen…appInfo.version (её
+     * же читает update.js; BS_REMOTE_VERSION и BS_PACKAGE_VERSION — версия модулей, не пакета):
+     *  • 2.4.99 и новее — служба v7 (публичный пакет 2.4.99; с новым кодом ТВ совместима — tests/browser-smoke.mjs
+     *    --quiz-only на service.js и quiz.html тега v2.4.99) или v8 (пакеты владельца и 2.4.100) — «Викторина» видна, и в
+     *    первый же запуск после обновления модулей (решение синхронное — без позднего появления);
+     *  • пакет старее (служба v6 без игры), нет tizen.application (браузер, сайт, MSX), Android-плагин (BS_ANDROID — и когда
+     *    плагин поставлен в чужую Lampa на ТВ Samsung со своей версией) — не видна.
+     * Решается сразу, когда строятся вкладки: без запросов и ожидания (правило 25), один вызов Tizen за запуск. Не видна —
+     * нет вида в капсуле «Нового года» (tabsBar), нет раздела sec_quiz (и сохранённого в «Моих сервисах»), ядро не открывает
+     * её первым экраном запуска (QuizComp, 30-home.js).
+     * Выключатель для проверок и поддержки — localStorage bs_quiz_gate: 'show' — видна везде (и первым экраном),
+     * 'hide' — не видна нигде; иное значение или нет — как выше. */
+    var QZ_GATE = 'bs_quiz_gate', QZ_GATE_PKG = 2004099, qzPkg = -1;
+    /** Версия установленного пакета .wgt числом (2.4.99 → 2004099, как num() в update.js); нет Tizen или версии — 0. Раз за запуск. */
+    function quizPkgNum() {
+        var m = null;
+        if (qzPkg >= 0) return qzPkg;
+        try { m = /(\d+)\.(\d+)\.(\d+)/.exec(String(tizen.application.getCurrentApplication().appInfo.version || '')); } catch (e) { m = null; }
+        qzPkg = m ? +m[1] * 1e6 + +m[2] * 1e3 + +m[3] : 0;
+        return qzPkg;
+    }
+    /** «Викторина» на этом устройстве: вид в «Новом годе», раздел, экран первым при запуске. Не бросает. */
+    function quizGate() {
+        var o = lsGet(QZ_GATE);
+        if (o === 'show') return true;
+        if (o === 'hide') return false;
+        try { if (window.BS_ANDROID) return false; } catch (e) { return false; }
+        return quizPkgNum() >= QZ_GATE_PKG;
+    }
     var SECS = [
         { id: 'sec_tv', name: 'Телеканалы', ico: 'tv', color: '#4FA3FF', has: function () { return !!bsTv(); }, go: function () { bsTv().open(); } },
         { id: 'sec_radio', name: 'Радио', ico: 'radio', color: '#FFB547', act: ['radio'], text: 'Радио', comp: 'radio' },
@@ -2341,8 +2373,9 @@ var BSStream = (function () {
         { id: 'sec_mytorrents', name: 'Торренты', ico: 'torrent', color: '#C7A2FF', act: ['mytorrents'] },
         // «Караоке» (владелец 2026-12-11) — вкладкой сразу после «Нового года»; с 2.4.48 отмечается в «Мои сервисы», как всё
         { id: 'sec_karaoke', name: 'Караоке', ico: 'mic', color: '#FF5A5F', tile: '#8C1D2B', own: true, has: function () { return true; }, go: karOpen },
-        // «Викторина» (владелец 2026-12-30, 78-quiz.js): игроки с телефонов по Wi-Fi — тоже в капсуле видов «Нового года» (sub:quiz)
-        { id: 'sec_quiz', name: 'Викторина', ico: 'tree', color: '#FFD43B', tile: '#0F5C3C', own: true, has: function () { return true; }, go: quizOpen },
+        // «Викторина» (владелец 2026-12-30, 78-quiz.js): игроки с телефонов по Wi-Fi — тоже в капсуле видов «Нового года» (sub:quiz);
+        // только где телефоны могут войти (quizGate): иначе раздела нет и там, где его сохранили в «Моих сервисах»
+        { id: 'sec_quiz', name: 'Викторина', ico: 'tree', color: '#FFD43B', tile: '#0F5C3C', own: true, has: function () { return quizGate(); }, go: quizOpen },
         // «YouTube» с переводом (владелец 2026-12-16, 76-youtube.js) — только на ТВ Samsung (ytAvail); без него
         // раздела нет ни во вкладках, ни в «Мои сервисы»
         { id: 'sec_youtube', name: 'YouTube', ico: 'play', color: '#7AA7FF', tile: '#1F3A6E', own: true, has: function () { return ytAvail(); }, go: function () { ytOpen(); } }
@@ -3197,8 +3230,9 @@ var BSStream = (function () {
                 var t = mk(sub, 'sub:' + k, KIND_NAME[k] || k, k === svcKind, 'bs-tab--sub');
                 if (k === svcKind) t.style.borderColor = svc.color;
             });
-            // «Новый год»: последний вид — «Викторина»; это не ряды, а свой экран (78-quiz.js): ОК открывает его (tab() в 30-home.js)
-            if (svc === NY) mk(sub, 'sub:quiz', 'Викторина', false, 'bs-tab--sub');
+            // «Новый год»: последний вид — «Викторина»; это не ряды, а свой экран (78-quiz.js): ОК открывает его (tab() в 30-home.js).
+            // Только где телефоны могут войти в игру (quizGate): иначе капсула кончается «Клипами»
+            if (svc === NY && quizGate()) mk(sub, 'sub:quiz', 'Викторина', false, 'bs-tab--sub');
         }
         if (phoneLook()) tabsTouch(bar);                            // телефон / планшет: ленту тянут пальцем (на ТВ — ничего)
         return bar;
@@ -4310,12 +4344,31 @@ var BSStream = (function () {
             L.Component.add(C_EPS, EpisodesScreen);
             L.Component.add(C_SRC, SourceScreen);
             L.Component.add(C_KAR, KaraokeScreen);
-            L.Component.add(C_QZ, QuizScreen);                       // «Викторина» (78-quiz.js): без службы ТВ экран сам скажет, что игры нет
+            L.Component.add(C_QZ, QuizComp);                         // «Викторина» (78-quiz.js): где её не видно — первым экраном не открывается
             if (ytAvail()) L.Component.add(C_YT, YoutubeScreen);     // «YouTube» с переводом — только на ТВ Samsung
         }
         if (L.Api && L.Api.sources && !L.Api.sources[NP]) L.Api.sources[NP] = npSource();
         if (L.Api && L.Api.sources && !L.Api.sources[SVC_SRC]) L.Api.sources[SVC_SRC] = svcSource();
         topAllSrc();                                       // весь «Топ 10» (31-home-window.js) — и для экрана из истории Lampa
+    }
+    /** Экран «Викторина» для ядра (bs_quiz). Где её не видно (quizGate, 20-data-services.js: пакет старее 2.4.99, браузер, MSX,
+     *  Android), ядро всё равно может открыть её первым экраном запуска: «последнее место» (стартовая страница «последняя») или
+     *  ссылка ?component=bs_quiz (в браузере ядро само пишет экран в адрес). Тогда вместо игры — пустой экран, который сразу
+     *  уводит на главную «Стрима» (goHome — как «Назад» из восстановленной «Викторины», quizLeave): ни службы, ни quiz.json,
+     *  ни QR. Ядро создаёт экран раньше, чем кладёт его в историю (push$3: create$4, потом activities.push): пустая история —
+     *  первый экран запуска. С экрана (quizOpen; проверки BSStream._quiz.open()) — настоящая игра, как раньше. */
+    function QuizComp(object) {
+        var n = 1, html, gone = false;
+        try { n = (Lampa.Activity.all() || []).length; } catch (e) { n = 1; }
+        if (n > 0 || quizGate()) return new QuizScreen(object);
+        html = div('bs-qz-away');
+        this.create = function () { return this.render(); };
+        this.render = function (js) { return js ? html : $(html); };
+        // после того как ядро допишет этот экран (start, адрес) — заменить его главной; уже убран — ничего
+        this.start = function () { setTimeout(function () { if (gone) return; try { goHome(); } catch (e) { log('викторина: на главную', e && e.message); } }, 0); };
+        this.pause = function () {};
+        this.stop = function () {};
+        this.destroy = function () { gone = true; if (html.parentNode) html.parentNode.removeChild(html); };
     }
     /** Свой поиск; он уже на экране (полоса, «Ещё» → «Поиск», значок шапки) — второй такой экран не открываем. */
     function openSearch() {
