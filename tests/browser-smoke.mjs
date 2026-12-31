@@ -2865,9 +2865,9 @@ async function voicePlayer(width) {
     }
 }
 // «Викторина»: бюджет экрана и заполнение поля — общие для quizSmoke и quizLayout
-async function quizBudget(page, rep, name, what, minPx) {
-    const b = await page.evaluate(([minPx]) => {
-        const root = document.querySelector('.bs-qz'), W = innerWidth, H = innerHeight, small = [], out = [];
+async function quizBudget(page, rep, name, what, minPx, sel) {   // sel — корень экрана (по умолчанию «Викторина»; «Лото» — '.bs-lt')
+    const b = await page.evaluate(([minPx, sel]) => {
+        const root = document.querySelector(sel), W = innerWidth, H = innerHeight, small = [], out = [];
         const nodes = root ? root.querySelectorAll('*').length : -1;
         root.querySelectorAll('*').forEach(e => {
             const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
@@ -2879,7 +2879,7 @@ async function quizBudget(page, rep, name, what, minPx) {
         });
         const f = root.querySelector('.focus'), ring = f ? getComputedStyle(f).boxShadow : '';
         return { nodes, small: small.slice(0, 6), out: out.slice(0, 6), ring };
-    }, [minPx]);
+    }, [minPx, sel || '.bs-qz']);
     rep.steps.push({ budget: what, b });
     if (b.nodes > 200) fail(name + ': ' + what + ' — узлов ' + b.nodes + ' (> 200)');
     if (b.small.length) fail(name + ': ' + what + ' — текст меньше ' + minPx + ' px: ' + b.small.join('; '));
@@ -4187,6 +4187,214 @@ async function quizNetSmoke(variant, width) {
         if (pctx) await pctx.close().catch(() => {});
         await bctx.close().catch(() => {});
     }
+}
+/* «Лото Деда Мороза» (79-loto.js, владелец 2026-12-31): только ТВ и пульт. Открываем пультом с главной «Стрима» (вкладка «Новый
+ * год» → вверх на капсулу → вправо до «Лото» → ОК), в лобби — настройки стрелками; партии «Короткая» и «Обычная» с 2, 4 и 6
+ * карточками. Проверки: ошибок наших файлов 0; узлов ≤ 200 со скрытыми (корень .bs-lt); текст ≥ 28/19 px; безопасная зона 5 %;
+ * кольцо фокуса 4 px; ≤ 16 мс на нажатие при CPU ×6 (лобби и бочонок с 6 карточками); анимации — только transform/opacity;
+ * загадка-прозвище 3 с, двойной ОК, ▲ «Ещё рано!», «Квартира» (строка светится, «ждёт N»), «Строка!» по крику (+1 и бонус),
+ * «Лото!» — итоги (пьедестал), «Ещё партию» с теми же именами; «Назад» — меню «Продолжить / Новая партия / Выйти».
+ * Снимки (--shots <папка>): лобби, игра с 6 карточками, «Квартира», приз, пьедестал — на каждой ширине.
+ *   node tests/browser-smoke.mjs --loto-only [--loto-w 1920|1280] [--shots <папка>] */
+async function lotoSmoke(width) {
+    const height = Math.round(width * 9 / 16), name = '«Лото» ' + width + '×' + height, minPx = width >= 1920 ? Math.round(28 * width / 1920) : 19;
+    const rep = report['loto_' + width] = { steps: [], dom: [] };
+    const ctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' }), page = await ctx.newPage();
+    page.on('pageerror', e => { const st = String(e.stack || e.message); if (OURS.test(st)) report.ourErrors.push(st.split('\n').slice(0, 3).join(' | ')); });
+    page.on('console', m => { if (m.type() === 'error' && OURS.test((m.location() || {}).url || '')) report.ourErrors.push(m.text().slice(0, 300)); });
+    const shot = async n => { if (SHOTS) { await page.waitForTimeout(700); await page.screenshot({ path: path.join(SHOTS, 'loto-' + n + '-' + width + '.png') }); } };   // анимации отметок (0,35 с) доиграли
+    const budget = async what => { const b = await quizBudget(page, rep, name, what, minPx, '.bs-lt'); rep.dom.push(b.nodes); return b; };
+    const scr = () => page.evaluate(() => { const s = window.BSStream._loto.cur(); return s && s.bs ? s.bs.state() : null; });
+    const k = (x, n) => page.evaluate(([x, n]) => { const s = window.BSStream._loto.cur().bs; for (let i = 0; i < (n || 1); i++) { s.unguard(); s.key(x); } }, [x, n || 1]);
+    const until = async (f, ms) => { const end = Date.now() + ms; for (;;) { const v = await f(); if (v || Date.now() >= end) return v; await page.waitForTimeout(80); } };
+    const x6 = async (what, code) => {
+        const cdp = await ctx.newCDPSession(page);
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+        const tm = await page.evaluate(code);
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+        await cdp.detach();
+        rep['x6 ' + what] = tm;
+        if (tm.med > 16) fail(name + ': ' + what + ' — нажатие пульта ' + tm.med + ' мс при CPU ×6 (нужно ≤ 16; макс ' + tm.max + ')');
+        return tm;
+    };
+    try {
+        await page.addInitScript(() => { try {
+            if (sessionStorage.getItem('bs_loto_smoke')) return;
+            sessionStorage.setItem('bs_loto_smoke', '1');
+            const ls = { bs_gh_update: 'false', bs_look_asked: '1', bs_home_style: 'stream', bs_svc_mig1: '1', bs_svc_mig2: '1', bs_svc_tab: 'ny', bs_svc_mine: JSON.stringify(['netflix', 'ny', 'sec_loto']) };
+            for (const k in ls) localStorage.setItem(k, ls[k]);
+            localStorage.removeItem('bs_loto_cfg');
+        } catch (e) {} });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => !!window.Lampa && !!window.BSStream && !!window.BSStream._loto && !!window.appready, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return fail(name + ': Lampa не загрузилась за 90 с');
+        // анимации лото — только transform/opacity (правило 25)
+        // ---- открыть пультом: главная «Новый год» → вверх на капсулу → вправо до «Лото» → ОК ----
+        const home = await page.waitForFunction(() => { const a = document.querySelector('.activity--active'); return !!a && !!a.querySelector('.bs-tab--on[data-tab="tab:ny"]') && !!a.querySelector('.bs-tab[data-tab="sub:loto"]'); }, null, { timeout: 60000 }).then(() => true, () => false);
+        const foc = () => page.evaluate(() => { const f = document.querySelector('.activity--active .bs-tab.focus'); return f ? f.getAttribute('data-tab') : ''; });
+        let opened = false, path0 = [];
+        if (!home) fail(name + ': главная «Новый год» с вкладкой «Лото» в капсуле не появилась за 60 с');
+        else {
+            await page.waitForTimeout(2500);
+            for (let i = 0; i < 6 && !/^sub:/.test(await foc()); i++) { await page.keyboard.press('ArrowUp'); await page.waitForTimeout(700); path0.push('up:' + await foc()); }
+            for (let i = 0; i < 8 && (await foc()) !== 'sub:loto'; i++) { await page.keyboard.press('ArrowRight'); await page.waitForTimeout(250); path0.push('right:' + await foc()); }
+            await page.waitForTimeout(1600);                      // фокус простоял — экран не меняется (только по ОК)
+            const still = await page.evaluate(() => !document.querySelector('.bs-lt') && !!document.querySelector('.bs-tab--on[data-tab="tab:ny"]'));
+            if (!still) fail(name + ': фокус на «Лото» без ОК уже открыл экран');
+            if ((await foc()) === 'sub:loto') { await page.keyboard.press('Enter'); opened = !!(await until(async () => { const s = await scr(); return s && s.ph === 'lobby'; }, 8000)); }
+            rep.steps.push({ open: path0, opened });
+            if (!opened) fail(name + ': «Лото» не открылось пультом (' + path0.join(' ') + ')');
+        }
+        if (!opened) { await page.evaluate(() => window.BSStream._loto.open()); if (!await until(async () => { const s = await scr(); return s && s.ph === 'lobby'; }, 8000)) return fail(name + ': экран «Лото» не открылся'); }
+        const kf = await page.evaluate(() => { const o = {}; for (const sh of document.styleSheets) { let rs; try { rs = sh.cssRules; } catch (e) { continue; }
+            for (const r of rs) if (r.type === 7 && /^lt[A-Z]/.test(r.name)) { const pr = new Set(); for (const q of r.cssRules) for (let i = 0; i < q.style.length; i++) pr.add(q.style[i]); o[r.name] = [...pr]; } } return o; });
+        const badKf = Object.keys(kf).filter(n => kf[n].some(p => !/^(-webkit-)?(transform|opacity|animation-timing-function)$/.test(p)));
+        rep.keyframes = kf;
+        if (Object.keys(kf).length < 5 || badKf.length) fail(name + ': анимации лото не только transform/opacity (' + JSON.stringify(kf) + ')');
+        // ---- лобби: пультом 6 карточек, имя, режим ----
+        let S = await scr();
+        if (!S || S.n !== 4 || S.area !== 'start' || S.names.join() !== 'Мама,Папа,Бабушка,Дедушка') fail(name + ': лобби по умолчанию не 4 карточки Мама…Дедушка с фокусом на «Раздать» (' + JSON.stringify(S) + ')');
+        const press = async (key, n, ms) => { for (let i = 0; i < (n || 1); i++) { await page.keyboard.press(key); await page.waitForTimeout(ms || 120); } };
+        await press('ArrowUp', 12);                              // на «Карточек»
+        await press('ArrowRight', 3);                             // 4 → 6 (больше 6 — нет)
+        S = await scr();
+        if (S.n !== 6 || S.area !== 'n') fail(name + ': стрелками не стало 6 карточек (' + JSON.stringify({ n: S.n, area: S.area }) + ')');
+        await press('ArrowDown', 6); await press('ArrowRight');   // имя 6-й карточки: Дочь → Брат
+        S = await scr();
+        if (S.names[5] !== 'Брат') fail(name + ': ←/→ не меняет имя (' + S.names.join() + ')');
+        await press('ArrowLeft');
+        await press('ArrowDown'); await press('Enter');           // «Игра»: Обычная → Короткая
+        S = await scr();
+        if (S.mode !== 'short') fail(name + ': ОК на «Игра» не переключил на «Короткая»');
+        await press('ArrowLeft');
+        await press('ArrowDown');
+        S = await scr();
+        const bl = await budget('лобби, 6 карточек');
+        if (!/4px/.test(bl.ring)) fail(name + ': лобби — кольцо фокуса не 4 px (' + bl.ring + ')');
+        const ringC = await page.evaluate(() => { const f = document.querySelector('.bs-lt .focus'); const m = f ? /rgb\((\d+), (\d+), (\d+)\)/.exec(getComputedStyle(f).boxShadow) : null; return m ? [+m[1], +m[2], +m[3]] : null; });
+        const lum = c => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+        const cr = ringC ? (lum(ringC) + 0.05) / (lum([23, 33, 61]) + 0.05) : 0;
+        rep.ringContrast = +cr.toFixed(2);
+        if (cr < 3) fail(name + ': кольцо фокуса — контраст ' + cr.toFixed(2) + ' (нужно ≥ 3:1)');
+        await x6('лобби', () => { const s = window.BSStream._loto.cur().bs, l = []; for (let i = 0; i < 24; i++) { const a = performance.now(); s.key(i % 8 < 4 ? 'up' : 'down'); void document.body.offsetHeight; getComputedStyle(document.querySelector('.bs-lt .focus') || document.body).boxShadow; l.push(performance.now() - a); } l.sort((x, y) => x - y); return { med: +l[12].toFixed(2), max: +l[23].toFixed(2) }; });
+        await page.evaluate(() => window.BSStream._loto.cur().bs.cfg({ n: 6, mode: 'normal' }));
+        await shot('1-lobby');
+        // ---- партия с 6 карточками пультом: раздать, загадка, двойной ОК, ▲ рано, «Квартира», «Строка!» с криком ----
+        await page.keyboard.press('Enter');                      // «Раздать карточки»
+        S = await until(async () => { const s = await scr(); return s && s.ph === 'play' ? s : null; }, 3000);
+        if (!S || S.pl.length !== 6) return fail(name + ': карточки не розданы (' + JSON.stringify(S && { ph: S.ph, pl: S.pl.length }) + ')');
+        await page.waitForTimeout(750);
+        // загадка-прозвище: 8 — «Снеговик» 3 с, потом число
+        await page.evaluate(() => window.BSStream._loto.cur().bs.stack([8]));
+        await page.keyboard.press('Enter');
+        await page.waitForTimeout(150);
+        const rd = await page.evaluate(() => ({ s: window.BSStream._loto.cur().bs.state(), keg: document.querySelector('.bs-lt__keg').textContent, nick: document.querySelector('.bs-lt__nick').textContent, m: document.querySelectorAll('.bs-lt__c--m').length }));
+        if (rd.s.riddle !== 8 || rd.keg !== '?' || rd.nick !== 'Снеговик' || rd.m !== 0) fail(name + ': загадка 8 — не «?» и «Снеговик» без отметок (' + JSON.stringify({ riddle: rd.s.riddle, keg: rd.keg, nick: rd.nick, m: rd.m }) + ')');
+        await page.keyboard.press('Enter');                      // двойное нажатие (быстрее 700 мс) — ничего
+        await page.waitForTimeout(80);
+        if ((await scr()).riddle !== 8) fail(name + ': второй ОК быстрее 700 мс открыл загадку раньше');
+        await page.waitForTimeout(3200);
+        const rv = await page.evaluate(() => ({ s: window.BSStream._loto.cur().bs.state(), keg: document.querySelector('.bs-lt__keg').textContent }));
+        if (rv.s.riddle !== 0 || rv.keg !== '8' || rv.s.drawn !== 1) fail(name + ': через 3 с загадка не открылась числом 8 (' + JSON.stringify({ riddle: rv.s.riddle, keg: rv.keg, drawn: rv.s.drawn }) + ')');
+        await page.keyboard.press('Enter'); await page.waitForTimeout(80); await page.keyboard.press('Enter'); await page.waitForTimeout(300);
+        S = await scr();
+        rep.steps.push({ doubleOk: S.drawn });
+        if (S.drawn !== 2 && !(S.drawn === 2 || S.riddle)) fail(name + ': двойной ОК вытянул два бочонка (' + S.drawn + ')');
+        await page.waitForTimeout(800);
+        await page.evaluate(() => window.BSStream._loto.cur().bs.fast(0));
+        if (S.riddle) await k('ok');
+        await page.keyboard.press('ArrowUp'); await page.waitForTimeout(200);
+        S = await scr();
+        if (!/Ещё рано/.test(S.msg) || S.pl.some(p => p.s)) fail(name + ': ▲ без закрытой строки — не «Ещё рано!» или штраф (' + S.msg + ')');
+        // ещё бочонков — для снимка игры
+        await k('ok', 14);
+        S = await scr();
+        await budget('игра, 6 карточек');
+        await shot('2-game6');
+        await x6('бочонок, 6 карточек', () => { const s = window.BSStream._loto.cur().bs, l = []; for (let i = 0; i < 12; i++) { s.unguard(); const a = performance.now(); s.key('ok'); void document.body.offsetHeight; getComputedStyle(document.querySelector('.bs-lt__keg')).transform; l.push(performance.now() - a); } l.sort((x, y) => x - y); return { med: +l[6].toFixed(2), max: +l[11].toFixed(2) }; });
+        // «Квартира»: у карточки без закрытых строк — строка, где не хватает двух и больше: тянем все, кроме последнего
+        S = await scr();
+        let who = -1, row = -1;
+        for (let i = 0; i < S.pl.length && who < 0; i++) for (let r = 0; r < 3; r++) { const miss = S.pl[i].card[r].filter(n => S.left.indexOf(n) >= 0); if (miss.length >= 2) { who = i; row = r; break; } }
+        if (S.line || who < 0) fail(name + ': нет строки для «Квартиры» (' + JSON.stringify({ line: S.line, who }) + ')');
+        else {
+            const miss = S.pl[who].card[row].filter(n => S.left.indexOf(n) >= 0), last = miss[miss.length - 1];
+            await page.evaluate(l => window.BSStream._loto.cur().bs.stack(l), miss);
+            await k('ok', miss.length - 1);
+            const kv = await page.evaluate(([who, row]) => { const c = document.querySelectorAll('.bs-lt__card')[who], r = c.querySelectorAll('.bs-lt__r')[row], s = window.BSStream._loto.cur().bs.state();
+                return { glow: /bs-lt__r--w/.test(r.className), anim: getComputedStyle(r, '::before').animationName, cw: c.querySelector('.bs-lt__cw').textContent, msg: s.msg, pend: s.pend }; }, [who, row]);
+            rep.steps.push({ kv });
+            // другие могли закрыть строку раньше — тогда «Квартиры» может не быть: это не ошибка лото
+            if (!kv.pend && (!kv.glow || kv.anim !== 'ltGlow' || kv.cw.indexOf('ждёт ' + last) < 0)) fail(name + ': «Квартира» — строка не светится или нет «ждёт ' + last + '» (' + JSON.stringify(kv) + ')');
+            await budget('«Квартира»');
+            await shot('3-kvartira');
+            await k('ok');
+            S = await scr();
+            if (S.pend !== 'line') fail(name + ': последний бочонок строки — приз не ждёт крика (' + JSON.stringify({ pend: S.pend, line: S.line }) + ')');
+            const s0 = S.pl[who].s;
+            await page.keyboard.press('ArrowUp'); await page.waitForTimeout(500);
+            S = await scr();
+            const winCls = await page.evaluate(w => /bs-lt__card--win/.test(document.querySelectorAll('.bs-lt__card')[w].className), who);
+            if (!/^Строка!/.test(S.msg) || S.pl[who].s < s0 + 2 || !winCls) fail(name + ': ▲ после закрытой строки — нет «Строка!» +1 и бонуса (' + JSON.stringify({ msg: S.msg, s: S.pl.map(p => p.s), winCls }) + ')');
+            await budget('приз «Строка!»');
+            await shot('4-prize');
+        }
+        // «Назад» — меню; «Продолжить»
+        await page.keyboard.press('Backspace'); await page.waitForTimeout(400);
+        S = await scr();
+        const menuOk = S.menu && await page.evaluate(() => window.BSStream._loto.cur().bs.pick('go'));
+        await page.waitForTimeout(300);
+        if (!menuOk || (await scr()).ph !== 'play') fail(name + ': «Назад» — нет меню или «Продолжить» не вернуло в игру');
+        // доиграть до «Лото!»
+        for (let i = 0; i < 100 && !(await scr()).over; i++) await k('ok');
+        await k('ok');                                            // ОК после «Лото!» — сразу итоги
+        S = await until(async () => { const s = await scr(); return s && s.ph === 'final' ? s : null; }, 4000);
+        if (!S || !S.pl.some(p => p.loto && p.s >= 3)) fail(name + ': «Лото!» — нет итогов или победителя (' + JSON.stringify(S && { ph: S.ph, s: S.pl.map(p => p.s) }) + ')');
+        await page.waitForTimeout(900);
+        await budget('итоги, 6 карточек');
+        const pod = await page.evaluate(() => [...document.querySelectorAll('.bs-lt__pd')].filter(e => getComputedStyle(e).display !== 'none').map(e => e.querySelector('.bs-lt__pn').textContent + ':' + e.querySelector('.bs-lt__ps').textContent));
+        rep.steps.push({ podium: pod });
+        if (!pod.length || !pod.some(t => /конфет/.test(t))) fail(name + ': пьедестал пустой (' + pod.join() + ')');
+        await shot('5-podium');
+        // ---- партии: 2, 4, 6 карточек × «Короткая», «Обычная» ----
+        for (const n of [2, 4, 6]) for (const mode of ['short', 'normal']) {
+            const what = n + (n === 6 ? ' карточек, ' : ' карточки, ') + (mode === 'short' ? 'короткая' : 'обычная');
+            await page.evaluate(() => { const s = window.BSStream._loto.cur().bs; const st = s.state(); if (st.ph === 'final') s.key('back'); else if (st.ph === 'play') { s.key('back'); s.pick('new'); } });
+            await page.evaluate(([n, mode]) => { const s = window.BSStream._loto.cur().bs; s.cfg({ n, mode }); s.fast(0); s.unguard(); s.key('ok'); }, [n, mode]);
+            S = await scr();
+            if (S.ph !== 'play' || S.pl.length !== n || S.mode !== mode) { fail(name + ': ' + what + ' — партия не началась (' + JSON.stringify({ ph: S.ph, n: S.pl.length, mode: S.mode }) + ')'); continue; }
+            const r = await page.evaluate(() => { const s = window.BSStream._loto.cur().bs; let i = 0, mid = 0; while (!s.state().over && i < 120) { s.unguard(); s.key('ok'); i++; if (i === 20) mid = document.querySelectorAll('.bs-lt *').length; } const st = s.state(); return { i, mid, over: st.over, s: st.pl.map(p => p.s), line: st.pl.filter(p => p.line).length, loto: st.pl.filter(p => p.loto).length, drawn: st.drawn }; });
+            rep.steps.push({ game: what, r });
+            if (!r.over) { fail(name + ': ' + what + ' — партия не кончилась за 120 ОК (' + JSON.stringify(r) + ')'); continue; }
+            if (mode === 'short' && (r.loto || !r.line)) fail(name + ': ' + what + ' — не до первой «Строки» (' + JSON.stringify(r) + ')');
+            if (mode === 'normal' && !r.loto) fail(name + ': ' + what + ' — не до «Лото!» (' + JSON.stringify(r) + ')');
+            if (n === 2 || n === 4) { const b = await budget('игра, ' + what); if (b.nodes > 200) continue; }
+            await k('ok');
+            S = await until(async () => { const s = await scr(); return s && s.ph === 'final' ? s : null; }, 4000);
+            if (!S) { fail(name + ': ' + what + ' — нет итогов'); continue; }
+            if (n !== 6 || mode !== 'short') continue;
+            // «Ещё партию» — те же имена, новые карточки
+            const names0 = S.pl.map(p => p.n).join();
+            await page.waitForTimeout(800);                       // ОК быстрее 700 мс после последнего бочонка — двойное нажатие, его не берём
+            await page.keyboard.press('Enter'); await page.waitForTimeout(300);
+            const S2 = await scr();
+            if (S2.ph !== 'play' || S2.pl.map(p => p.n).join() !== names0 || S2.drawn !== 0) fail(name + ': «Ещё партию» — не те же имена или не новая партия');
+        }
+        if (width === 1280) await page.evaluate(() => { const s = window.BSStream._loto.cur().bs; s.key('back'); s.pick('new'); });
+        // «Назад» из лобби — выход, экран убран
+        await page.evaluate(() => { const s = window.BSStream._loto.cur().bs, st = s.state(); if (st.ph === 'final') s.key('back'); else if (st.ph === 'play') { s.key('back'); s.pick('new'); } });
+        await page.keyboard.press('Backspace'); await page.waitForTimeout(800);
+        const gone = await page.evaluate(() => !document.querySelector('.bs-lt') && !window.BSStream._loto.cur() && document.body.className.indexOf('bs-lt-on') < 0);
+        if (!gone) fail(name + ': «Назад» из лобби — экран «Лото» не убран');
+    } finally {
+        await ctx.close().catch(() => {});
+    }
+}
+const LOTO_W = (() => { const i = process.argv.indexOf('--loto-w'); return i > 0 ? +process.argv[i + 1] || 0 : 0; })();   // --loto-only --loto-w 1280: одна ширина
+if (process.argv.includes('--loto-only')) {
+    for (const w of [1920, 1280]) { if (LOTO_W && w !== LOTO_W) continue; try { await lotoSmoke(w); } catch (e) { fail('«Лото» ' + w + ': проверка упала: ' + e.message); } }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length + ' — ' + report.ourErrors.slice(0, 3).join(' || '));
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
 // «Горячий мандарин» на 1920 и 1280 со звуком и голосом, на 1280 — без звука и голоса (--quiz-w — одна ширина)
 const QUIZ_MAND = [[1920, false], [1280, false], [1280, true]];
