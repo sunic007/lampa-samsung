@@ -4,7 +4,9 @@
 # jsDelivr или sunic.stream/gh/ — что ответит. Ручного списка нет. Сборка не публикуется, если клипов почти нет
 # (старые данные лучше пустых).
 # Там же karaoke.json — каталог вкладки «Караоке» (tools/karaoke_build.py: песни с проверенных караоке-каналов YouTube,
-# только те, что можно показывать в приложении). Каталог не собрался — остаётся вчерашний.
+# только те, что можно показывать в приложении). Каталог не собрался — остаётся вчерашний, а запуск красный (GitHub пишет
+# владельцу; причина — в сводке запуска). Сборка отказалась, потому что убрала бы с ТВ много песен, а убрать правильно
+# (канал удалил видео) — Run workflow с числом kar_drop_max: сколько песен можно убрать (его называет сводка отказа).
 # И quiz.json — вопросы викторины (tools/quiz_build.py проверяет tools/quiz/ru.json); не прошёл проверку — остаётся вчерашний.
 name: ny-build
 
@@ -12,6 +14,11 @@ on:
   schedule:
     - cron: '41 0 * * *'      # каждый день, 05:41 в Ташкенте
   workflow_dispatch:
+    inputs:
+      kar_drop_max:
+        description: 'Караоке: сколько песен можно убрать с ТВ в этом запуске (число из сводки отказа; пусто — обычный предел)'
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -35,9 +42,28 @@ jobs:
         run: python3 -m pip install -q --upgrade yt-dlp || true
       - name: Build
         run: python3 tools/ny_build.py out
+      - name: Published karaoke
+        # каталог, который сейчас на ТВ, — ровно тот, что в ветке ny-data (git, а не кеш raw/jsDelivr): из него сборка берёт
+        # песни, сохранённые на ТВ, и с ним сравнивает, сколько убирает. Не достали — сборка откажется (запуск красный)
+        run: |
+          for i in 1 2 3; do
+            if git fetch -q --depth=1 origin ny-data && git cat-file blob FETCH_HEAD:karaoke.json > "$RUNNER_TEMP/karaoke-pub.json"; then
+              echo "каталог с ТВ: ny-data $(git rev-parse --short FETCH_HEAD), $(wc -c < "$RUNNER_TEMP/karaoke-pub.json") байт"
+              exit 0
+            fi
+            sleep 20
+          done
+          rm -f "$RUNNER_TEMP/karaoke-pub.json"
+          echo "::warning::Каталог караоке с ТВ (ветка ny-data) не достали через git"
       - name: Build karaoke
+        id: kar
         timeout-minutes: 40
-        continue-on-error: true       # не успел или упал — ниже оставим вчерашний каталог
+        continue-on-error: true       # отказался, не успел или упал — ниже оставим вчерашний каталог, в конце запуск красный
+        env:
+          KAR_PUB: ${{ runner.temp }}/karaoke-pub.json
+          KAR_MARK: ${{ runner.temp }}/karaoke-refused.txt
+          KAR_DROP_MAX: ${{ inputs.kar_drop_max }}
+          PYTHONUNBUFFERED: '1'               # лог шага виден, даже если шаг не успел и его остановили
         run: python3 tools/karaoke_build.py out
       - name: Build quiz
         continue-on-error: true       # ошибка в вопросах — ниже оставим вчерашний каталог
@@ -63,28 +89,57 @@ jobs:
                   print('вчерашних нет:', e)
           EOF
       - name: Check karaoke
+        env:
+          KAR_PUB: ${{ runner.temp }}/karaoke-pub.json
+          KAR_MARK: ${{ runner.temp }}/karaoke-refused.txt
         run: |
           python3 - <<'EOF'
-          import json, sys, urllib.request
-          n, c = 0, {}
+          import json, os, subprocess, sys, time
+          n, c, built = 0, {}, os.path.exists('out/karaoke.json')
           try:
               j = json.load(open('out/karaoke.json', encoding='utf-8'))
               n, c = len(j['s']), {k: len(v) for k, v in j['c'].items()}
           except Exception as e:
               print('караоке не собралось:', e)
           print('песен караоке', n, c)
-          # мало песен или пустой раздел (канал не ответил) — вчерашний каталог лучше
+          # мало песен или пустой раздел — вчерашний каталог лучше
           ok = n >= 200 and all(c.get(k, 0) >= m for k, m in (('ru', 100), ('world', 100), ('kids', 30), ('pop', 30)))
-          if not ok:
+
+
+          def yesterday():
+              # тот же каталог с ТВ, что достали из ветки ny-data через git (шаг «Published karaoke»), байт в байт; его нет —
+              # ещё раз через git: короткий сбой git не должен оставить без ny.json и quiz.json на день
               try:
-                  old = urllib.request.urlopen('https://raw.githubusercontent.com/${{ github.repository }}/ny-data/karaoke.json', timeout=30).read()
+                  return open(os.environ['KAR_PUB'], 'rb').read()
+              except Exception as e:
+                  print('копии каталога с ТВ нет:', e)
+              for i in range(3):
+                  try:
+                      subprocess.run(['git', 'fetch', '-q', '--depth=1', 'origin', 'ny-data'], check=True, timeout=180)
+                      return subprocess.run(['git', 'cat-file', 'blob', 'FETCH_HEAD:karaoke.json'], check=True, timeout=60,
+                                            stdout=subprocess.PIPE).stdout
+                  except Exception as e:
+                      print('ветка ny-data через git:', e)
+                      time.sleep(30)
+
+
+          if not ok:
+              if built:
+                  # каталог собрался, но не прошёл проверку: причина — в сводке и в KAR_MARK (последний шаг красит запуск в красный)
+                  why = 'собранный каталог не прошёл проверку (песен %d, разделы %s) — на ТВ остаётся вчерашний' % (n, c)
+                  print('::error::Караоке: ' + why)
+                  open(os.environ['KAR_MARK'], 'a', encoding='utf-8').write(why + '\n')
+                  if os.environ.get('GITHUB_STEP_SUMMARY'):
+                      open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8').write('\n### Караоке: ' + why + '\n')
+              old = yesterday()
+              try:
                   json.loads(old)['s']
-                  open('out/karaoke.json', 'wb').write(old)
-                  print('оставили вчерашний каталог')
               except Exception as e:
                   # вчерашнего не достали — не публикуем ветку вовсе (force-push стёр бы каталог у всех ТВ)
                   print('вчерашнего нет:', e)
                   sys.exit(1)
+              open('out/karaoke.json', 'wb').write(old)
+              print('оставили вчерашний каталог')
           EOF
       - name: Check
         run: |
@@ -109,3 +164,19 @@ jobs:
           curl -s -m 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@ny-data/ny.json" > /dev/null || true
           curl -s -m 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@ny-data/karaoke.json" > /dev/null || true
           curl -s -m 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@ny-data/quiz.json" > /dev/null || true
+      - name: Karaoke refused
+        # сборка караоке отказалась (или упала, не успела, или «Check karaoke» не взял собранный каталог): ny.json, quiz.json
+        # и вчерашний karaoke.json уже опубликованы выше, а запуск красный — GitHub пишет владельцу
+        if: always()
+        env:
+          KAR_MARK: ${{ runner.temp }}/karaoke-refused.txt
+          KAR_OUTCOME: ${{ steps.kar.outcome }}
+        run: |
+          if [ -s "$KAR_MARK" ]; then
+            echo "::error::Каталог караоке не обновлён, на ТВ вчерашний: $(tr '\n' ' ' < "$KAR_MARK" | head -c 1500)"
+            exit 1
+          fi
+          case "$KAR_OUTCOME" in failure|cancelled)
+            echo "::error::Сборка каталога караоке упала или не успела — на ТВ вчерашний каталог (лог шага «Build karaoke»)"
+            exit 1
+          esac
