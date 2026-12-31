@@ -573,6 +573,110 @@
         for (i = 0; i < k; i++) out[pos[i]] = quizMelQ(pool[i]);
         return out;
     }
+    /* --- «Задание Деда Мороза» (владелец 2026-12-31: «Надо еще в викторину добавить идеи для гостей») ---
+     * Между вопросами — игра для гостей: в игре из 10 вопросов перед 4-м и 8-м (QZ_TASK_AT; не на таблице и не перед последним ×2)
+     * рулетка с именами (~2 с, тиканье) выбирает гостя, Дед Мороз голосом даёт ему весёлое задание («Тимур, прочитай Деду Морозу
+     * стишок!»). Кому — тихо по очереди: у кого меньше заданий за вечер; первое задание игры — ребёнку («Ребёнок» на телефоне,
+     * первое детское за вечер — стишок); потом у кого меньше очков (вслух не говорим). При 1–4 телефонах 2-е задание — для всех
+     * (и для гостей без телефона). ОК — справился: ему +500, всем — по +200: очки за смелость, без оценки (отказ тоже считается);
+     * вправо — другое задание, влево — другой гость (ушёл на кухню, играет из другого дома, стесняется); «Назад» — пауза; само
+     * кончается через 90 с. Телефоны в это время видят таблицу (фаза board: quiz.html и служба не меняются). Тексты свои:
+     * повелительное наклонение, без рода, сидя или на месте за 30–60 с, без реквизита и «взрослого»; в каждом списке треть —
+     * пожелания и комплименты для стеснительных; «изобрази» — загаданное в уме, слово на ТВ не показываем.
+     * Выключатель: строка лобби «Задания гостям» (localStorage bs_quiz_task = 'false'). */
+    var QZ_TASK = 'bs_quiz_task', QZ_TASK_AT = [3, 7, 12, 17], QZ_TASK_PTS = 500, QZ_TASK_ALL = 200, QZ_TASK_MAX = 90000, QZ_TASK_GUARD = 1500, QZ_TASK_BEAT = 30000;
+    var QZ_SPIN = [70, 70, 80, 90, 100, 120, 140, 170, 210, 260, 330, 420];   // шаги рулетки, мс: ~2 с, всё медленнее
+    var QZ_SAY_DONE_ALL = 'Все молодцы! Дед Мороз дарит всем по двести очков!';
+    var QZ_TASKS = {
+        kid: ['Прочитай Деду Морозу стишок!',
+            'Покажи, как зайчик прыгает по сугробам!',
+            'Покажи, как пингвин ходит по скользкому льду!',
+            'Покажи, как медведь просыпается после зимней спячки!',
+            'Покажи, как котёнок играет с ёлочной игрушкой!',
+            'Изобрази снеговика, который тает на солнышке!',
+            'Изобрази без слов любое животное — пусть все угадают!',
+            'Посмейся, как Дед Мороз: ого-го-го!',
+            'Спой любую зимнюю песенку — хотя бы чуть-чуть!',
+            'Похлопай в ладоши столько раз, сколько тебе лет!',
+            'Сделай самую смешную рожицу и замри на три секунды!',
+            'Назови подарок, о котором мечтаешь больше всего!',
+            'Пожелай чего-нибудь доброго тому, кто сидит рядом!',
+            'Пожелай Деду Морозу доброго пути — ему ещё всем подарки развозить!',
+            'Подари всем свою самую широкую улыбку!',
+            'Похвали чей-нибудь праздничный наряд!',
+            'Помаши всем рукой и пожелай счастья в новом году!'],
+        adult: ['Пожелай тому, кто сидит рядом, всего самого доброго в новом году!',
+            'Сделай комплимент каждому, кто сидит рядом!',
+            'Поблагодари кого-нибудь в этой комнате и объясни, за что!',
+            'Поделись мечтой, которая обязательно сбудется в новом году!',
+            'Пожелай всем чего-нибудь в рифму — хотя бы две строчки!',
+            'Поздравь всех на любом языке, кроме русского!',
+            'Поздравь всех с праздником голосом робота!',
+            'Поздравь всех с Новым годом, как диктор в новостях!',
+            'Вспомни вслух, какой новогодний подарок в детстве был самым любимым!',
+            'Вспомни вслух, какой костюм у тебя был на детском утреннике!',
+            'Вспомни вслух, какие игрушки висели на ёлке в твоём детстве!',
+            'Изобрази без слов любую профессию — пусть все угадают!',
+            'Изобрази без слов любого сказочного героя — пусть все угадают!',
+            'Назови пять новогодних фильмов за пятнадцать секунд!',
+            'Загадай всем зимнюю загадку!',
+            'Покажи без слов, как ты утром находишь подарок под ёлкой!',
+            'Покажи без слов, как ты готовишь оливье!'],
+        all: ['Крикните хором «С Новым годом!» на счёт три!',
+            'Замрите, как ледяные фигуры, и не шевелитесь пять секунд!',
+            'Похлопайте в ладоши так громко, чтобы услышал Дед Мороз!',
+            'Пусть кто-нибудь из старших вспомнит, чем украшали ёлку в его детстве!',
+            'Пусть самый младший загадает желание, а все дружно крикнут: «Сбудется!»',
+            'Покажите все вместе, как падают снежинки!',
+            'Изобразите хором зимнюю вьюгу: у-у-у!',
+            'Пусть каждый по очереди скажет соседу одно доброе слово!',
+            'Улыбнитесь друг другу и пожелайте здоровья в новом году!',
+            'Пусть тот, кто сидит ближе всего к телевизору, пожелает всем счастья!',
+            'Нарисуйте пальцем в воздухе цифры нового года!']
+    };
+    function quizTaskOn() { return lsGet(QZ_TASK) !== 'false'; }
+    /** Задание — перед вопросом номер i (с 0) игры из n: в игре из 10 — перед 4-м и 8-м; не на таблице (i % 5 = 0) и не перед последним (×2). */
+    function quizTaskAt(i, n) { return QZ_TASK_AT.indexOf(i) >= 0 && i % 5 !== 0 && i < n - 1; }
+    /** k-е задание игры (с 0) при n игроках — для всех: 2-е при 1–4 телефонах; при 5–8 — каждому своё (выйдет больше людей). */
+    function quizTaskGroup(k, n) { return k === 1 && n <= 4; }
+    /** Кому задание: из не исключённых (ex) — у кого меньше заданий за вечер (p.tk); первое задание игры (first) — ребёнку, если
+     *  такие есть среди них; дальше — у кого меньше очков (тихо подтягиваем отстающего); равные — rnd(n), по умолчанию quizRnd. pid или ''. */
+    function quizTaskWho(pl, first, ex, rnd) {
+        var c = [], m = Infinity, i, k;
+        ex = ex || []; rnd = rnd || quizRnd;
+        for (i = 0; i < pl.length; i++) if (pl[i] && ex.indexOf(pl[i].pid) < 0) { c.push(pl[i]); m = Math.min(m, pl[i].tk || 0); }
+        c = c.filter(function (p) { return (p.tk || 0) === m; });
+        if (first) { k = c.filter(function (p) { return !!p.kid; }); if (k.length) c = k; }
+        m = Infinity; for (i = 0; i < c.length; i++) m = Math.min(m, +c[i].s || 0);
+        c = c.filter(function (p) { return (+p.s || 0) === m; });
+        if (!c.length) return '';
+        k = c.length > 1 ? rnd(c.length) | 0 : 0;
+        return c[k >= 0 && k < c.length ? k : 0].pid;
+    }
+    /** Номер текста из list: poem — стишок (0), если его ещё не было; иначе — случайный ещё не бывший (used — {номер: 1}, отмечаем
+     *  сразу); все были — память этого списка с нуля. */
+    function quizTaskText(list, used, rnd, poem) {
+        var free = [], i, k;
+        rnd = rnd || quizRnd;
+        if (poem && !used[0]) { used[0] = 1; return 0; }
+        for (i = 0; i < list.length; i++) if (!used[i]) free.push(i);
+        if (!free.length) { for (k in used) if (used.hasOwnProperty(k)) delete used[k]; for (i = 0; i < list.length; i++) free.push(i); }
+        k = rnd(free.length) | 0;
+        i = free[k >= 0 && k < free.length ? k : 0];
+        used[i] = 1;
+        return i;
+    }
+    /** Задание голосом: «Тимур, прочитай Деду Морозу стишок!»; без падежей — по цвету («Фиолетовый игрок, покажи…»): имя с телефона
+     *  в речь не идёт, как в quizPhrase. p = null — для всех: «Задание для всех! …». */
+    function quizTaskSay(p, text) {
+        var who;
+        if (!p) return 'Задание для всех! ' + text;
+        who = quizCasesOk(p.cs) ? p.cs.им : (QZ_CNAME[p.c] || 'новый') + ' игрок';
+        return who.charAt(0).toUpperCase() + who.slice(1) + ', ' + text.charAt(0).toLowerCase() + text.slice(1);
+    }
+    /** Аплодисменты: «Аплодисменты Тимуру! Дед Мороз дарит пятьсот очков!»; без падежей — без имени; p = null — всем, по двести. */
+    function quizTaskDoneSay(p) { return p ? 'Аплодисменты' + (quizCasesOk(p.cs) ? ' ' + p.cs.дат : '') + '! Дед Мороз дарит пятьсот очков!' : QZ_SAY_DONE_ALL; }
+    function quizTaskHi() { return quizHo('Задание от Деда Мороза!'); }
     /** Звук экрана: один AudioContext на открытый экран — создаётся по надобности, закрывается с экраном (quizMusicOff). */
     function quizAc() {
         var AC = window.AudioContext || window.webkitAudioContext, c, d, i, A;
@@ -881,8 +985,9 @@
     function QuizScreen(object) {
         var self = this, html = div('bs-qz'), dead = false;
         var E = {}, G = { ph: 'boot', pl: [], seq: 0, gen: '', secret: karRnd(24), port: 0, ip: '', lan: false, off: 0, rtt: 1e9, qs: [], i: 0, n: 0, cur: null, kick: [], pushN: 0, pollBad: 0, lost: false, chimed: false, set: 'ny', N: 10, plAt: 0, fb: 0,
-            topic: 'lampa-qz-' + karRnd(24), net: null, mode: '', page: 0, wait: false, lanOk: false, netV: 0, pubN: 0, netKick: {}, netRate: {}, why: '' };
-        var timers = { poll: 0, step: 0, next: 0, cnt: 0, fit: 0, lob: 0, mel: 0 }, area = 'set', fEl = null, dataD = null, menuOpen = false, menuAct = null, setsC = null, fitQr = true;
+            topic: 'lampa-qz-' + karRnd(24), net: null, mode: '', page: 0, wait: false, lanOk: false, netV: 0, pubN: 0, netKick: {}, netRate: {}, why: '',
+            task: null, taskN: 0, taskNext: null, taskUsed: { kid: {}, adult: {}, all: {} }, taskBeat: 0 };   // «Задание Деда Мороза»: текущее, номер в игре, выбранное заранее, бывшие тексты за вечер
+        var timers = { poll: 0, step: 0, next: 0, cnt: 0, fit: 0, lob: 0, mel: 0, tk: 0 }, area = 'set', fEl = null, dataD = null, menuOpen = false, menuAct = null, setsC = null, fitQr = true;
         this.create = function () { try { build(); } catch (e) { log('викторина:', e && e.message); } return this.render(); };
         this.render = function (js) { return js ? html : $(html); };
         function flip(el, c, on) { if (!el) return; var has = (' ' + el.className + ' ').indexOf(' ' + c + ' ') >= 0; if (has === !!on) return; el.className = on ? el.className + ' ' + c : (' ' + el.className + ' ').replace(' ' + c + ' ', ' ').replace(/^\s+|\s+$/g, ''); }
@@ -910,7 +1015,7 @@
             E.lc = []; for (i = 0; i < QZ_MAX; i++) E.lc.push(chip(E.plBox));
             E.rows = {};
             b = div('bs-qz__rows', right);                        // строки настроек — растут по высоте экрана
-            ['way', 'set', 'num', 'voice', 'vol'].forEach(function (k) { row = E.rows[k] = div('bs-qz__row', b); row.bsK = div('bs-qz__rk', row); row.bsV = div('bs-qz__rv', row); });
+            ['way', 'set', 'num', 'task', 'voice', 'vol'].forEach(function (k) { row = E.rows[k] = div('bs-qz__row', b); row.bsK = div('bs-qz__rk', row); row.bsV = div('bs-qz__rv', row); });
             E.start = div('bs-qz__btn bs-qz__start', right, 'Начать игру');
             /* вопрос и ответ */
             play = E.play = div('bs-qz__play', html);
@@ -945,6 +1050,7 @@
             /* «Бой курантов» */
             E.pause = div('bs-qz__pause', html);
             E.pauseT = div('bs-qz__pt', E.pause);
+            E.tk = div('bs-qz__tk', E.pause);                     // «Задание Деда Мороза»: текст задания под именем (тот же блок — бюджет DOM ≤200)
             E.hint = div('bs-qz__hint', html);
             G.set = quizGet(QZ_SET, ['ny', 'kino', 'world', 'kids', 'all'], 'ny');
             G.N = quizGet(QZ_NUM, QZ_NUMS, 10);
@@ -956,6 +1062,7 @@
         function setPh(ph) {
             G.ph = ph;
             html.className = 'bs-qz bs-qz--' + (ph === 'q' || ph === 'rev' ? 'play' : ph) + (ph === 'rev' ? ' bs-qz--rev' : '');
+            if (ph !== 'task' && E.pauseT) E.pauseT.style.color = '';   // пауза и куранты — снова золотом (имя в задании — цветом игрока)
             if (ph === 'lobby' && fitQr) fit();                   // экран меняли во время игры — QR по новому размеру
         }
         /** Размеры от экрана (владелец 2026-12-30): 1em — от ширины и высоты окна, всё остальное растягивают flex-колонки;
@@ -1056,7 +1163,7 @@
             clearAll(); clearTimeout(timers.poll); quizHush(); quizMusicStop();
             if (G.lan && B) B.quizSvc('POST', '/quiz/stop', { secret: G.secret }, function () {});   // служба жива (медленная) — старую комнату закрыть
             netClose();                                           // телефонам через интернет — «игра закончилась» (ревью P2-3)
-            G.cur = null; G.qs = []; G.pl = []; G.lost = true; G.pollBad = 0; G.mode = '';
+            G.cur = null; G.qs = []; G.pl = []; G.lost = true; G.pollBad = 0; G.mode = ''; G.task = null; G.taskNext = null;
             setPh('lobby'); area = 'start';
             noRoom(why === 'net' ? 'Связь с игроками потеряна: у телевизора нет связи с интернетом. «Начать заново» — новый QR-код, игроки входят снова.' :
                 'Связь с игроками потеряна: служба Sunic Apps на телевизоре не отвечает. «Начать заново» — новый QR-код, игроки входят снова.');
@@ -1244,12 +1351,13 @@
         }
         function places() { return quizPlaces(G.pl); }
         function stOut() {
-            var o = { ph: G.ph === 'boot' ? 'lobby' : G.ph, pl: [], N: G.qs.length || G.N }, i, p, c = G.cur;
+            // «Задание Деда Мороза» телефонам — таблица (board): места и очки, «Ждём вопрос»; служба ответы не берёт (не «q»)
+            var o = { ph: G.ph === 'boot' ? 'lobby' : G.ph === 'task' ? 'board' : G.ph, pl: [], N: G.qs.length || G.N }, i, p, c = G.cur;
             for (i = 0; i < G.pl.length; i++) { p = G.pl[i]; o.pl.push({ id: p.pid, n: p.n, c: p.c, s: p.s }); }
             if (c && (G.ph === 'q' || G.ph === 'rev')) o.i = G.i;
             if (c && G.ph === 'rev') { o.q = c.q.q; o.a = c.a; }   // во время вопроса текст несёт ask: служба покажет его телефонам в момент открытия
             if (c && G.ph === 'rev') { o.c = c.c; o.cnt = c.cnt; o.x = c.q.x || ''; o.res = c.res; o.fast = c.fast || ''; }   // верный — только после конца вопроса
-            if (G.ph === 'board' || G.ph === 'final') o.res = places();
+            if (G.ph === 'board' || G.ph === 'final' || G.ph === 'task') o.res = places();
             return o;
         }
         /** Состояние телефонам; ask — открыть вопрос; cb(ответ службы или null). */
@@ -1280,7 +1388,7 @@
             var n = typeof m.n === 'string' ? m.n.replace(/[\u0000-\u001f<>&"`]/g, '').slice(0, 20) : '', p, c = m.c | 0;   // апостроф остаётся (O'tkir)
             if (typeof m.pid !== 'string' || !n || byPid(m.pid) || G.pl.length >= QZ_MAX) return;
             if (c < 0 || c >= QZ_COLORS.length) c = 0;
-            p = { pid: m.pid, n: n, c: c, kid: m.kid === true, s: 0, cs: null, net: m.net === true, tok: m.net === true ? m.tok : '' };
+            p = { pid: m.pid, n: n, c: c, kid: m.kid === true, s: 0, cs: null, net: m.net === true, tok: m.net === true ? m.tok : '', tk: 0 };   // tk — заданий Деда Мороза за вечер
             G.pl.push(p);
             try { Lampa.Noty.show(karEsc(n + ' — в игре')); } catch (e) {}
             quizSfx('join');
@@ -1312,10 +1420,12 @@
             if (!G.qs.length) { try { Lampa.Noty.show('В этом наборе пока нет вопросов'); } catch (e) {} return; }
             for (i = 0; i < G.pl.length; i++) G.pl[i].s = 0;
             G.i = 0; G.chimed = false; G.lead = '';
+            G.task = null; G.taskN = 0; G.taskNext = null;         // задания Деда Мороза — с первого (кто сколько сделал за вечер — p.tk остаётся)
             quizMusicOn();
             G.qs = quizMelMix(G.qs);                               // «Что это за мелодия?» — 2–3 вопроса, только со звуком
             quizSay(quizHello(again));
-            [QZ_SAY_END, QZ_SAY_NONE].concat(G.qs.length > 1 ? [QZ_SAY_X2] : [], G.qs.some(function (q) { return !!q.mel; }) ? [QZ_SAY_MEL] : []).forEach(function (t) { quizTtsPre(t, { pin: true, low: true }); });
+            [QZ_SAY_END, QZ_SAY_NONE].concat(G.qs.length > 1 ? [QZ_SAY_X2] : [], G.qs.some(function (q) { return !!q.mel; }) ? [QZ_SAY_MEL] : [],
+                quizTaskOn() && quizTaskAt(3, G.qs.length) ? [quizTaskHi(), QZ_SAY_DONE_ALL] : []).forEach(function (t) { quizTtsPre(t, { pin: true, low: true }); });
             G.sayAfter = true;                                     // вопрос — после вступления, не вместо него
             ask();
         }
@@ -1442,6 +1552,7 @@
             if (lead) G.lead = lead;
             if (G.i + 1 >= G.qs.length) quizTtsPre(finalText(), { low: true, first: true });   // последний — итог игры заранее
             else { quizTtsPre(G.qs[G.i + 1].mel ? QZ_SAY_MEL : G.qs[G.i + 1].q, { low: true, first: true }); if ((G.i + 1) % 5 === 0) quizTtsPre(QZ_SAY_BOARD, { low: true, first: true }); }   // таблица (нужна раньше — встаёт первой) и следующий вопрос — заранее
+            taskPrep();                                            // перед следующим вопросом задание гостям — выбрать и озвучить заранее
             afterVoice(next, QZ_REV);                              // ведущий договорит ответ и «быстрее всех» — тогда дальше
         }
         function next() {
@@ -1450,10 +1561,171 @@
             if (G.i + 1 >= G.qs.length) return final();
             G.i++;
             if (G.i % 5 === 0) { setPh('board'); paintBoard(); push(); quizSay(QZ_SAY_BOARD); G.sayAfter = true; G.boardEnd = Date.now() + QZ_BOARD; afterVoice(ask, QZ_BOARD); boardTick(); return; }
+            if (quizTaskOn() && quizTaskAt(G.i, G.qs.length)) return task();
             ask();
         }
         /** Таблица: подсказка «через N с» обновляется раз в секунду. */
         function boardTick() { clearTimeout(timers.step); if (dead || G.ph !== 'board') return; paint(); timers.step = setTimeout(boardTick, 1000); }
+
+        /* --- «Задание Деда Мороза» между вопросами --- */
+        /** k-е задание игры (с 0): для всех или игроку (quizTaskWho: меньше заданий за вечер → первое — ребёнку → меньше очков). */
+        function taskPick(k) {
+            var w = quizTaskGroup(k, G.pl.length) ? '*' : quizTaskWho(G.pl, k === 0, [], quizRnd);
+            return taskFor({ ex: [], landed: false, done: false, at: 0 }, w || '*', k === 0);
+        }
+        /** Задание t — игроку pid ('*' — для всех): список по игроку, текст (стишок — первому детскому заданию игры), фраза ведущего. */
+        function taskFor(t, pid, first) {
+            var p = pid === '*' ? null : byPid(pid), kind = p ? (p.kid ? 'kid' : 'adult') : 'all', list = QZ_TASKS[kind], used = G.taskUsed[kind], i;
+            i = quizTaskText(list, used, quizRnd, first && kind === 'kid');
+            if (list[i] === t.text && list.length > 1) i = quizTaskText(list, used, quizRnd, false);   // «другое задание» — не то же (память списка только что с нуля)
+            t.pid = p ? p.pid : '*'; t.kind = kind; t.text = list[i]; t.say = quizTaskSay(p, t.text);
+            return t;
+        }
+        /** Перед следующим вопросом задание — выбрать и озвучить заранее (очки за ответ уже посчитаны). */
+        function taskPrep() {
+            if (!quizTaskOn() || !quizTaskAt(G.i + 1, G.qs.length)) return;
+            G.taskNext = taskPick(G.taskN);
+            quizTtsPre(G.taskNext.say, { low: true, first: true });
+        }
+        /** Задание перед вопросом G.i (сам вопрос — следом). Телефоны видят таблицу; 31 декабря после 23:55 — куранты (их покажет ask). */
+        function task() {
+            var k, t;
+            clearAll();
+            if (dead) return;
+            if (!G.chimed && quizChimes(new Date())) return ask();
+            k = G.taskN++;
+            t = G.taskNext && (G.taskNext.pid === '*' || byPid(G.taskNext.pid)) ? G.taskNext : taskPick(k);
+            G.taskNext = null; G.task = t;
+            setPh('task');
+            txt(E.sub, 'Задание Деда Мороза'); txt(E.tk, '');
+            push(); G.taskBeat = Date.now();                       // телефоны: «Таблица»
+            quizTickMode(false); quizSay(quizTaskHi());
+            taskSpin(t, 0);
+            paint();
+        }
+        /** Рулетка имён (~2 с, тиканье на каждом шаге): имя — цветом игрока, последний шаг — на выбранном. Для всех или один игрок —
+         *  без рулетки. Имена — только текстом (txt): они приходят с телефонов. */
+        function taskSpin(t, k) {
+            var n = G.pl.length, i, p;
+            clearTimeout(timers.tk);
+            if (dead || G.task !== t || G.ph !== 'task' || t.landed) return;
+            if (!k) {
+                for (i = 0; i < n && G.pl[i].pid !== t.pid; i++) {}
+                if (t.pid === '*' || n < 2 || i >= n) return taskLand(t);
+                t.si = ((i - (QZ_SPIN.length - 1)) % n + n) % n;
+            }
+            p = G.pl[(t.si + k) % n];
+            if (!p) return taskLand(t);
+            txt(E.pauseT, p.n); E.pauseT.style.color = QZ_COLORS[p.c] || QZ_COLORS[0];
+            quizSfx('tick', k === QZ_SPIN.length - 1);
+            timers.tk = setTimeout(function () { if (k + 1 < QZ_SPIN.length) taskSpin(t, k + 1); else taskLand(t); }, QZ_SPIN[k]);
+        }
+        /** Рулетка встала: имя (или «Все вместе!») и задание на экране; ведущий читает его следом за «Задание от Деда Мороза!»;
+         *  музыка тише, пока гость выступает; аплодисменты — озвучить заранее. */
+        function taskLand(t) {
+            var p = t.pid === '*' ? null : byPid(t.pid);
+            clearTimeout(timers.tk);
+            if (dead || G.task !== t || G.ph !== 'task' || t.landed || t.done) return;
+            t.landed = true; t.at = Date.now();
+            taskPaint(t);
+            appear(E.pause);
+            quizSfx('ok');
+            quizTickMode(true);
+            quizSay(t.say, true);
+            if (p) quizTtsPre(quizTaskDoneSay(p), { low: true, first: true });
+            taskTick(t);
+        }
+        function taskPaint(t) {
+            var p = t.pid === '*' ? null : byPid(t.pid);
+            txt(E.pauseT, p ? p.n : 'Все вместе!');
+            E.pauseT.style.color = p ? QZ_COLORS[p.c] || QZ_COLORS[0] : '';
+            txt(E.tk, t.text);
+        }
+        /** Раз в секунду: подсказка («дальше через N с»), то же состояние телефонам через интернет раз в 30 с (без вестей от ТВ 60 с
+         *  quiz.html пишет «Нет связи с телевизором»; по Wi‑Fi телефоны ждут сами), через 90 с — дальше само. */
+        function taskTick(t) {
+            var now = Date.now();
+            clearTimeout(timers.tk);
+            if (dead || G.task !== t || G.ph !== 'task' || !t.landed || t.done) return;
+            if (now < t.at) t.at = now;                                       // часы ТВ отвели назад — 90 с не растягиваются
+            if (now < G.taskBeat) G.taskBeat = now;
+            if (G.net && now - G.taskBeat > QZ_TASK_BEAT) { G.taskBeat = now; netPub(netSt(stOut())); }
+            if (now - t.at >= QZ_TASK_MAX) return taskDone(t);
+            paint();
+            timers.tk = setTimeout(function () { taskTick(t); }, 1000);
+        }
+        /** Справился (ОК) или вышло время: очки за смелость, без оценки (отказ тоже) — игроку +500, для всех — каждому по +200;
+         *  аплодисменты, телефоны видят новые очки; дальше — тот же вопрос, когда ведущий договорит. */
+        function taskDone(t) {
+            var p = t.pid === '*' ? null : byPid(t.pid), i;
+            clearTimeout(timers.tk);
+            if (dead || G.task !== t || G.ph !== 'task' || t.done) return;
+            t.done = true;
+            if (p) { p.s += QZ_TASK_PTS; p.tk = (p.tk || 0) + 1; }
+            else if (t.pid === '*') for (i = 0; i < G.pl.length; i++) G.pl[i].s += QZ_TASK_ALL;
+            txt(E.tk, p ? '+' + QZ_TASK_PTS + ' очков за смелость!' : 'Всем по +' + QZ_TASK_ALL + ' очков!');
+            quizHush(); quizTickMode(false); quizSfx('win');
+            quizSay(quizTaskDoneSay(p));
+            push();
+            G.taskBeat = Date.now(); G.sayAfter = true;
+            afterVoice(ask, QZ_AFTER);
+            paint();
+        }
+        /** ОК: во время рулетки — сразу к заданию; задание на экране — «справился», но не раньше 1,5 с после показа или смены (двойное
+         *  нажатие не засчитывает задание раньше времени); после — следующий вопрос сразу. */
+        function taskEnter() {
+            var t = G.task, now = Date.now();
+            if (!t) return ask();
+            if (t.done) { clearAll(); quizHush(); return ask(); }
+            if (!t.landed) return taskLand(t);
+            if (now >= t.at && now - t.at < QZ_TASK_GUARD) return;
+            taskDone(t);
+        }
+        /** Вправо — другое задание тому же игроку (или всем). */
+        function taskSwap() { var t = G.task; if (!t || !t.landed || t.done) return; taskFor(t, t.pid, false); taskRedo(t); }
+        /** Влево — другой игрок (ушёл на кухню, играет из другого дома, стесняется): по тем же правилам, кроме уже пропущенных в этом
+         *  задании; пропущены все — снова по кругу. */
+        function taskOther() {
+            var t = G.task, w;
+            if (!t || !t.landed || t.done || t.pid === '*' || G.pl.length < 2) return;
+            t.ex.push(t.pid);
+            w = quizTaskWho(G.pl, false, t.ex);
+            if (!w) { t.ex = [t.pid]; w = quizTaskWho(G.pl, false, t.ex); }
+            if (!w) return;
+            taskFor(t, w, false);
+            taskRedo(t);
+        }
+        /** Новое задание на экране: 90 с и защита ОК — заново, прежнее ведущий не дочитывает — читает новое; аплодисменты — заранее. */
+        function taskRedo(t) {
+            var p = t.pid === '*' ? null : byPid(t.pid);
+            t.at = Date.now();
+            taskPaint(t);
+            appear(E.pause);
+            quizHush();
+            quizSay(t.say);
+            if (p) quizTtsPre(quizTaskDoneSay(p), { low: true, first: true });
+            paint();
+        }
+        /** «Продолжить игру» после паузы: то же задание тому же игроку, без рулетки; ведущий читает его снова, 90 с — заново. */
+        function taskShow() {
+            var t = G.task;
+            if (!t || t.done) return ask();
+            setPh('task');
+            txt(E.sub, 'Задание Деда Мороза');
+            push(); G.taskBeat = Date.now();                       // телефоны: из «Пауза» — снова таблица
+            t.landed = false;
+            taskLand(t);
+            paint();
+        }
+        function taskHint() {
+            var t = G.task, h, left;
+            if (!t) return '';
+            if (t.done) return 'ОК — следующий вопрос';
+            if (!t.landed) return 'ОК — сразу к заданию';
+            h = t.pid === '*' ? 'ОК — молодцы, всем +' + QZ_TASK_ALL + ' · вправо — другое задание' : 'ОК — молодец, +' + QZ_TASK_PTS + (G.pl.length > 1 ? ' · влево — другой игрок' : '') + ' · вправо — другое задание';
+            left = Math.ceil((QZ_TASK_MAX - (Date.now() - t.at)) / 1000);
+            return left <= 30 ? h + ' · дальше через ' + Math.max(0, left) + ' с' : h;
+        }
         function final() {
             var l = G.pl.slice().sort(function (a, b) { return b.s - a.s; });
             clearAll();
@@ -1487,12 +1759,12 @@
         }
         function toLobby() {
             clearAll(); quizHush(); quizMusicStop();
-            G.cur = null; G.qs = [];
+            G.cur = null; G.qs = []; G.task = null; G.taskNext = null;
             for (var i = 0; i < G.pl.length; i++) G.pl[i].s = 0;
             setPh('lobby'); area = G.pl.length ? 'start' : 'set';
             paintLobby(); push();
         }
-        function clearAll() { clearTimeout(timers.step); clearTimeout(timers.next); clearTimeout(timers.cnt); clearTimeout(timers.mel); }
+        function clearAll() { clearTimeout(timers.step); clearTimeout(timers.next); clearTimeout(timers.cnt); clearTimeout(timers.mel); clearTimeout(timers.tk); }
         /** Дальше по игре — не раньше min; ведущий ещё говорит — когда договорит (+ QZ_AFTER), но не позже min + QZ_WAIT
          *  (владелец 2026-12-30: «перебивает, не заканчивая — нужна пауза»). Голоса нет — как раньше, через min. */
         function afterVoice(fn, min) {
@@ -1530,6 +1802,7 @@
             txt(E.plT, G.pl.length ? 'Игроки · ' + G.pl.length + ' из ' + QZ_MAX : 'Игроки — ждём первого');
             txt(E.rows.set.bsK, 'Набор'); txt(E.rows.set.bsV, '‹ ' + setName(G.set) + ' ›');
             txt(E.rows.num.bsK, 'Вопросов'); txt(E.rows.num.bsV, '‹ ' + G.N + ' ›');
+            txt(E.rows.task.bsK, 'Задания гостям'); txt(E.rows.task.bsV, quizTaskOn() ? '‹ Вкл ›' : '‹ Выкл ›');   // 14 знаков: «Задания для гостей» не влезло бы в 9,5em
             txt(E.rows.voice.bsK, 'Голос ведущего'); txt(E.rows.voice.bsV, !v ? 'Включить голос ведущего (QR)' : quizVoiceDown() ? 'Голос недоступен — ОК: новый ключ' : on ? '‹ Вкл ›' : '‹ Выкл ›');
             txt(E.rows.vol.bsK, 'Громкость голоса'); txt(E.rows.vol.bsV, '‹ ' + vol + '% ›');
             flip(E.rows.vol, 'hide', !v || !on);
@@ -1614,7 +1887,7 @@
         }
         /* фокус: свой (без Navigator) — один элемент с классом focus */
         function wayOn() { return quizNetOn() && !G.lost && (G.wait || hasRoom()); }
-        function rowsList() { var o = []; if (G.pl.length) o.push('pl'); if (wayOn()) o.push('way'); o.push('set', 'num', 'voice'); if (quizKey() && lsGet(QZ_VOICE) !== '0') o.push('vol'); o.push('start'); return o; }
+        function rowsList() { var o = []; if (G.pl.length) o.push('pl'); if (wayOn()) o.push('way'); o.push('set', 'num', 'task', 'voice'); if (quizKey() && lsGet(QZ_VOICE) !== '0') o.push('vol'); o.push('start'); return o; }
         function focusEl() {
             if (G.ph === 'lobby') {
                 if (area === 'pl') return E.lc[Math.min(G.plAt, G.pl.length - 1)] || null;
@@ -1630,13 +1903,15 @@
             fEl = el;
             if (el) flip(el, 'focus', true);
             h = G.ph === 'lobby' ? (area === 'pl' ? 'ОК на игроке — убрать его из игры' : area === 'start' ? (G.lost ? 'ОК — начать заново: появится новый QR-код' : !hasRoom() ? (G.wait ? 'Готовим QR-код для телефонов…' : 'Телефонам некуда подключиться — игру не начать') : G.pl.length ? 'ОК — начать игру' : 'Ждём игроков: отсканируйте QR-код телефоном') :
+                area === 'task' ? 'Между вопросами Дед Мороз даёт задания гостям · влево и вправо — вкл/выкл' :
                 area === 'voice' ? (!quizKey() ? 'ОК — подключить свой ключ Gemini с телефона' : 'ОК — сменить ключ Gemini · влево и вправо — вкл/выкл') : area === 'way' ? (G.lanOk || G.wait ? 'ОК — другой способ: через интернет или по Wi‑Fi' : 'ОК — другая ссылка на ту же игру') : 'Влево и вправо — изменить')
-                : G.ph === 'board' ? ((G.boardEnd || 0) > Date.now() ? 'ОК — дальше · следующий вопрос через ' + Math.ceil(((G.boardEnd || 0) - Date.now()) / 1000) + ' с' : 'ОК — дальше') : G.ph === 'q' ? '«Назад» — пауза' : G.ph === 'rev' ? 'ОК — следующий вопрос' : G.ph === 'final' ? 'Влево, вправо и ОК — что дальше' : G.ph === 'pause' ? '«Назад» — пауза' : '';
+                : G.ph === 'task' ? taskHint() : G.ph === 'board' ? ((G.boardEnd || 0) > Date.now() ? 'ОК — дальше · следующий вопрос через ' + Math.ceil(((G.boardEnd || 0) - Date.now()) / 1000) + ' с' : 'ОК — дальше') : G.ph === 'q' ? '«Назад» — пауза' : G.ph === 'rev' ? 'ОК — следующий вопрос' : G.ph === 'final' ? 'Влево, вправо и ОК — что дальше' : G.ph === 'pause' ? '«Назад» — пауза' : '';
             txt(E.hint, h);
         }
         function move(dir) {
             var l, i;
             if (menuOpen) return;
+            if (G.ph === 'task') { if (dir === 'right') taskSwap(); else if (dir === 'left') taskOther(); return; }   // вправо — другое задание, влево — другой игрок
             if (G.ph === 'final') { if (dir === 'left') G.fb = Math.max(0, G.fb - 1); if (dir === 'right') G.fb = Math.min(2, G.fb + 1); return paint(); }
             if (G.ph !== 'lobby') return;
             l = rowsList(); i = l.indexOf(area); if (i < 0) i = l.length - 1;
@@ -1651,6 +1926,7 @@
             if (area === 'way') return wayNext();
             if (area === 'set') { i = (ss.indexOf(G.set) + d + ss.length) % ss.length; G.set = ss[i]; lsSet(QZ_SET, G.set); }
             else if (area === 'num') { i = (QZ_NUMS.indexOf(G.N) + d + QZ_NUMS.length) % QZ_NUMS.length; G.N = QZ_NUMS[i]; lsSet(QZ_NUM, String(G.N)); }
+            else if (area === 'task') lsSet(QZ_TASK, quizTaskOn() ? 'false' : '1');
             else if (area === 'voice' && quizKey() && !quizVoiceDown()) { lsSet(QZ_VOICE, lsGet(QZ_VOICE) === '0' ? '1' : '0'); if (lsGet(QZ_VOICE) === '0') quizVoiceOff(); }
             else if (area === 'vol') { v = quizGet(QZ_VOL, QZ_VOLS, 100); i = Math.max(0, Math.min(QZ_VOLS.length - 1, QZ_VOLS.indexOf(v) + d)); lsSet(QZ_VOL, String(QZ_VOLS[i])); quizHush(); quizSay('Так звучит голос ведущего.'); }
             else if (area === 'start') return;
@@ -1665,6 +1941,7 @@
                 if (area === 'way') return wayNext();
                 return change(1);
             }
+            if (G.ph === 'task') return taskEnter();
             // ОК — «дальше»: человек сам пропускает — ведущий замолкает сразу (ревью: иначе отстаёт от экрана и теряет вопрос)
             if (G.ph === 'rev') { clearTimeout(timers.next); quizHush(); return next(); }
             if (G.ph === 'board') { clearAll(); quizHush(); return ask(); }
@@ -1743,6 +2020,7 @@
             if (dead || G.ph !== 'hold') return;
             if (h === 'rev') return next();
             if (h === 'pause') return chimes();
+            if (h === 'task') return taskShow();                  // то же задание тому же игроку
             ask();                                                 // q — тот же вопрос заново; board — следующий
         }
         this.start = function () {
@@ -1760,7 +2038,8 @@
             quizUnder(true);
             window.removeEventListener('resize', onResize); window.addEventListener('resize', onResize);
             fit();
-            if (/^(q|rev|board|hold|pause|final)$/.test(G.ph)) quizMusicOn();   // вернулись в идущую игру — музыка снова
+            if (/^(q|rev|board|hold|pause|final|task)$/.test(G.ph)) quizMusicOn();   // вернулись в идущую игру — музыка снова
+            if (G.ph === 'task' && G.task && G.task.landed && !G.task.done) quizTickMode(true);   // гость выступает — музыка тише
             // меню закрыли снаружи (поверх открыли другой экран): пульт не должен остаться мёртвым (ревью P3-6)
             if (menuOpen) { menuOpen = false; menuAct = null; if (G.ph === 'hold') back(); }
         };
@@ -1785,8 +2064,11 @@
         // для проверок (tests/browser-smoke.mjs --quiz-only)
         this.bs = { move: move, enter: enter, back: back, voiceDown: function () { if (G.ph === 'lobby') paintLobby(); },
             final: function (sc) { G.pl.forEach(function (p) { p.s = sc[p.pid] || 0; }); final(); },   // итоги с заданными очками (раскладка пьедестала)
+            // задание Деда Мороза сейчас (с вопроса или ответа; дальше — следующий вопрос, не последний ×2)
+            task: function () { if ((G.ph !== 'q' && G.ph !== 'rev') || G.i + 2 >= G.qs.length) return false; clearAll(); quizHush(); if (G.ph === 'q') G.cur = null; G.i++; task(); return true; },
             pick: function (v) { var f = menuAct; if (!menuOpen || !f) return false; menuAct = null; try { Lampa.Select.close(); } catch (e) {} f(v); return true; }, state: function () { var c = G.cur; return { ph: G.ph, area: area, pl: G.pl.length, i: G.i, n: G.qs.length, lan: G.lan, net: !!G.net, mode: G.mode, wait: G.wait, url: qrUrl(), pubN: G.pubN, fb: G.fb,
-            cur: c ? { n: c.n, c: c.c, q: c.q.q, a: c.a.slice(), opened: !!c.opened, res: c.res, fast: c.fast, x2: !!c.x2, mel: c.mel ? c.mel.id : '' } : null, scores: G.pl.map(function (p) { return { n: p.n, s: p.s, pid: p.pid }; }) }; } };
+            cur: c ? { n: c.n, c: c.c, q: c.q.q, a: c.a.slice(), opened: !!c.opened, res: c.res, fast: c.fast, x2: !!c.x2, mel: c.mel ? c.mel.id : '' } : null, scores: G.pl.map(function (p) { return { n: p.n, s: p.s, pid: p.pid }; }),
+            task: G.task ? { pid: G.task.pid, kind: G.task.kind, text: G.task.text, landed: !!G.task.landed, done: !!G.task.done } : null }; } };
     }
     /** Уйти с экрана: Lampa восстановила «Викторину» одну (перезапуск) — «Назад» на главную «Стрима», а не «Выход» (тестер). */
     function quizLeave() {
@@ -1823,7 +2105,7 @@
             '@-webkit-keyframes qzIn{from{opacity:0;-webkit-transform:translateY(.8em)}to{opacity:1;-webkit-transform:none}}@keyframes qzIn{from{opacity:0;transform:translateY(.8em)}to{opacity:1;transform:none}}' +
             '@-webkit-keyframes qzUp{from{-webkit-transform:scaleY(0)}to{-webkit-transform:none}}@keyframes qzUp{from{transform:scaleY(0)}to{transform:none}}' +
             '@-webkit-keyframes qzSn{from{-webkit-transform:translateY(-12vh)}to{-webkit-transform:translateY(112vh)}}@keyframes qzSn{from{transform:translateY(-12vh)}to{transform:translateY(112vh)}}' +
-            '.bs-qz--in .bs-qz__q,.bs-qz--in .bs-qz__a,.bs-qz--in .bs-qz__pd,.bs-qz--in .bs-qz__fb{-webkit-animation:qzIn .45s cubic-bezier(.2,.8,.2,1) backwards;animation:qzIn .45s cubic-bezier(.2,.8,.2,1) backwards}' +
+            '.bs-qz--in .bs-qz__q,.bs-qz--in .bs-qz__a,.bs-qz--in .bs-qz__pd,.bs-qz--in .bs-qz__fb,.bs-qz--in .bs-qz__pt,.bs-qz--in .bs-qz__tk{-webkit-animation:qzIn .45s cubic-bezier(.2,.8,.2,1) backwards;animation:qzIn .45s cubic-bezier(.2,.8,.2,1) backwards}' +
             '.bs-qz--in .bs-qz__a0{-webkit-animation-delay:.12s;animation-delay:.12s}.bs-qz--in .bs-qz__a1{-webkit-animation-delay:.2s;animation-delay:.2s}' +
             '.bs-qz--in .bs-qz__a2{-webkit-animation-delay:.28s;animation-delay:.28s}.bs-qz--in .bs-qz__a3{-webkit-animation-delay:.36s;animation-delay:.36s}' +
             '.bs-qz--in .bs-qz__pb{-webkit-transform-origin:50% 100%;transform-origin:50% 100%;-webkit-animation:qzUp .7s cubic-bezier(.2,.8,.2,1) backwards;animation:qzUp .7s cubic-bezier(.2,.8,.2,1) backwards}' +
@@ -1921,6 +2203,11 @@
             '.bs-qz__pd0 .bs-qz__pb{height:4.4em}.bs-qz__pd1 .bs-qz__pb{height:3.2em}.bs-qz__pd2 .bs-qz__pb{height:2.2em}' +
             '.bs-qz__pd--empty{display:none}' +   // пустое место не занимает ширину — пьедестал из 1–2 игроков по центру (ревью)
             '.bs-qz__pause{padding-top:6em;text-align:center}.bs-qz__pt{font-size:4em;font-weight:800;color:' + SUN + '}' +
+            // «Задание Деда Мороза»: тот же блок — по центру поля: имя (цветом игрока, в одну строку) и задание (до 3 строк);
+            // 80/64 px при 1920 и 53/43 px при 1280 (правило 25: не меньше 28/19)
+            '.bs-qz__tk{display:none}.bs-qz--task .bs-qz__pause{' + col + ';' + center + ';padding-top:0}' +
+            '.bs-qz--task .bs-qz__pt{font-size:5em;line-height:1.2;' + ell + '}' +
+            '.bs-qz--task .bs-qz__tk{display:block;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;font-size:4em;font-weight:800;line-height:1.25;max-height:3.75em;margin-top:.35em;color:' + SCR + '}' +
             '.bs-qz__hint{position:absolute;left:-webkit-calc(5vw + .22em);left:calc(5vw + .22em);right:-webkit-calc(5vw + .22em);right:calc(5vw + .22em);bottom:5vh;font-size:1.8em;color:' + FOG + ';' + ell + '}' +
             '.bs-qz-pair{text-align:center}.bs-qz-pair__qr{width:16em;height:16em;margin:0 auto 1em;background:#fff;border-radius:1em;overflow:hidden}.bs-qz-pair__qr svg{width:100%;height:100%;display:block}' +
             '.bs-qz-pair__t{font-size:1.2em;line-height:1.35}';

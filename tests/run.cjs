@@ -18660,6 +18660,79 @@ async function serviceTests() {
             /quizSay\(q\.mel \? QZ_SAY_MEL : q\.q, !!G\.sayAfter\)/.test(src78) && /'Правильный ответ — ' \+ \(q\.mel \? '«' \+ s\.a\[s\.c\] \+ '»' : s\.a\[s\.c\]\) \+ '\.'/.test(src78)
             && /if \(!c\.q\.mel\) quizSeenAdd\(\[c\.q\.id\]/.test(src78) && /function reveal\(\) \{[\s\S]{0,400}quizMelStop\(\)/.test(src78) && /G\.qs = quizMelMix\(G\.qs\)/.test(src78));
     }
+    {   // «Задание Деда Мороза» (владелец 2026-12-31: «Надо еще в викторину добавить идеи для гостей»): между вопросами рулетка выбирает
+        // гостя, Дед Мороз даёт ему задание; ОК — +500 (задание для всех — каждому по +200); телефоны в это время видят таблицу (board)
+        const TX = load('bsstream.js', 'BSStream', {}), TQ = (TX.M._quiz || {}).task;
+        t('викторина, задания: помощники и списки есть (BSStream._quiz.task)', !!TQ && typeof TQ.at === 'function' && typeof TQ.group === 'function' && typeof TQ.who === 'function' && typeof TQ.text === 'function' &&
+            typeof TQ.say === 'function' && typeof TQ.done === 'function' && typeof TQ.hi === 'function' && typeof TQ.on === 'function' && !!TQ.list);
+        if (TQ && typeof TQ.at === 'function' && TQ.list) {
+            const at = n => { const o = []; for (let i = 0; i < n; i++) if (TQ.at(i, n)) o.push(i); return o; }, bad = [];
+            for (let n = 1; n <= 25; n++) at(n).forEach(i => { if (i % 5 === 0 || i >= n - 1) bad.push(n + ':' + i); });
+            t('викторина, задания: когда — 10 вопросов: перед 4-м и 8-м (3,7); 15: 3,7,12; 20: 3,7,12,17; 8: 3; 4: нет; никогда на таблице (i % 5 = 0) и перед последним ×2' + (bad.length ? ' — ' + bad.join(' ') : ''),
+                at(10).join() === '3,7' && at(15).join() === '3,7,12' && at(20).join() === '3,7,12,17' && at(8).join() === '3' && at(4).join() === '' && !bad.length && TQ.AT.join() === '3,7,12,17');
+            t('викторина, задания: для всех — 2-е задание игры при 1–4 игроках (при 5–8 — каждому своё)',
+                TQ.group(1, 3) === true && TQ.group(1, 4) === true && TQ.group(1, 1) === true && TQ.group(1, 5) === false && TQ.group(0, 2) === false && TQ.group(2, 2) === false);
+            // кому: меньше всех заданий за вечер (tk) → первое задание игры — ребёнку → меньше очков (тихо подтягиваем отстающего) → равные — rnd
+            const P = (pid, s, tk, kid) => ({ pid, n: pid, c: 0, s, tk, kid: !!kid }), last = n => n - 1;
+            const w1 = TQ.who([P('a', 0, 0), P('k1', 100, 0, true), P('k2', 50, 0, true), P('k3', 0, 1, true)], true, [], () => 0);
+            const w2 = TQ.who([P('a', 0, 0), P('k', 0, 1, true)], true, [], () => 0);
+            const w3 = TQ.who([P('a', 0, 1), P('b', 900, 0), P('c', 300, 0)], false, [], () => 0);
+            const w4 = TQ.who([P('a', 0, 0), P('k', 0, 0, true)], false, [], last);
+            const tie = [P('a', 0, 0), P('b', 0, 0), P('c', 0, 0)], w5 = TQ.who(tie, false, [], () => 0), w6 = TQ.who(tie, false, [], last), w7 = TQ.who(tie, false, ['c'], last), w8 = TQ.who(tie, false, ['a', 'b', 'c'], () => 0);
+            const any = new Set(); for (let i = 0; i < 60; i++) any.add(TQ.who(tie, false, []));
+            t('викторина, задания: кому — первое игры ребёнку среди тех, у кого меньше заданий (' + [w1, w2] + '); меньше заданий важнее очков, потом меньше очков (' + w3 + ')',
+                w1 === 'k2' && w2 === 'a' && w3 === 'c' && w4 === 'k');
+            t('викторина, задания: равные — по rnd (первый ' + w5 + ', последний ' + w6 + '; без rnd — любой из трёх: ' + any.size + '); исключённые не выпадают (' + w7 + '), исключены все — пусто',
+                w5 === 'a' && w6 === 'c' && w7 === 'b' && w8 === '' && any.size === 3 && [...any].every(x => /^[abc]$/.test(x)));
+            // текст: стишок (0) — первому детскому заданию; дальше без повторов, пока список не кончится; кончился — память списка с нуля
+            const L = TQ.list, used = {}, firstK = TQ.text(L.kid, used, () => 0, true), againK = TQ.text(L.kid, used, () => 0, true), picks = [firstK, againK];
+            for (let i = 2; i < L.kid.length; i++) picks.push(TQ.text(L.kid, used, undefined, false));
+            const allSeen = new Set(picks).size === L.kid.length, after = TQ.text(L.kid, used, () => 0, false), mem = Object.keys(used).length;
+            const u2 = {}, seq = []; for (let i = 0; i < 3; i++) seq.push(TQ.text(L.all, u2, () => 0, false));
+            t('викторина, задания: текст — стишок первым детским (' + firstK + ', второй раз — ' + againK + '); без повторов, пока список не кончится; кончился — память с нуля (' + after + ', помню ' + mem + ')',
+                firstK === 0 && againK !== 0 && allSeen && after >= 0 && after < L.kid.length && mem === 1 && seq.join() === '0,1,2');
+            // фразы ведущего: по имени (падежи), без падежей — по цвету (имя с телефона в речь не идёт), для всех; очки словами
+            const cz = { им: 'Тимур', род: 'Тимура', дат: 'Тимуру', вин: 'Тимура', тв: 'Тимуром', пол: 'м' }, tim = { n: 'Тимур', c: 4, cs: cz }, anya = { n: '<b>Аня</b>', c: 6 };
+            t('викторина, задания: фразы — «Тимур, прочитай…», «Фиолетовый игрок, покажи…», «Задание для всех! …»; «Аплодисменты Тимуру!…», без падежей — «Аплодисменты!…», всем — «…по двести очков!»',
+                TQ.say(tim, 'Прочитай Деду Морозу стишок!') === 'Тимур, прочитай Деду Морозу стишок!' && TQ.say(anya, 'Покажи, как пингвин ходит по скользкому льду!') === 'Фиолетовый игрок, покажи, как пингвин ходит по скользкому льду!' &&
+                TQ.say(null, 'Замрите, как ледяные фигуры, и не шевелитесь пять секунд!') === 'Задание для всех! Замрите, как ледяные фигуры, и не шевелитесь пять секунд!' &&
+                TQ.done(tim) === 'Аплодисменты Тимуру! Дед Мороз дарит пятьсот очков!' && TQ.done(anya) === 'Аплодисменты! Дед Мороз дарит пятьсот очков!' && TQ.done(null) === 'Все молодцы! Дед Мороз дарит всем по двести очков!' &&
+                TQ.hi() === 'Ого-го! Задание от Деда Мороза!' && !/Аня|<b>/.test(TQ.say(anya, L.kid[1]) + TQ.done(anya)));
+            t('викторина, задания: очки — 500 («пятьсот» в фразе), всем — 200 («двести»); само кончается через 90 с; защита ОК 1,5 с', TQ.PTS === 500 && TQ.ALL === 200 && TQ.MAX === 90000 && TQ.GUARD === 1500 &&
+                /пятьсот/.test(TQ.done(tim)) && /двести/.test(TQ.done(null)));
+            // тексты (свои, вычитаны): размеры списков, длина, заглавная, повелительное наклонение, без эмодзи, без указаний для озвучки,
+            // без «взрослого», без прошедшего времени после «ты» (род), «ёлочки» и тире вместо " и " - "
+            const T0 = [].concat(L.kid, L.adult, L.all), emo = /[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]/u, lint = [];
+            T0.forEach(x => {
+                if (typeof x !== 'string' || x.length < 10 || x.length > 110) lint.push('длина: ' + x);
+                else {
+                    if (!/^[А-ЯЁ]/.test(x)) lint.push('не с заглавной: ' + x);
+                    if (emo.test(x)) lint.push('эмодзи: ' + x);
+                    if (/Скажи|Say |по-русски|Деда Мороза:/i.test(x) || /Скажи|Say |по-русски|Деда Мороза:/i.test(TQ.say({ c: 0 }, x))) lint.push('указание для озвучки: ' + x);
+                    if (/вин[оа]|шампанск|пив[оа]|водк|коньяк|тост|алкогол|пьян|сигарет|поцел/i.test(x)) lint.push('взрослое: ' + x);
+                    if (/(^|[^а-яё])ты [а-яё]+(л|ла|ло)([^а-яё]|$)/i.test(x)) lint.push('прошедшее после «ты»: ' + x);
+                    if (/"| - /.test(x)) lint.push('кавычки или дефис вместо тире: ' + x);
+                }
+            });
+            L.kid.concat(L.adult).forEach(x => { if (!/^[А-ЯЁ][а-яё]*(и|й|ь|ся)[ ,!]/.test(x)) lint.push('не повелительное: ' + x); });
+            t('викторина, задания: тексты — детских ≥ 14, взрослых ≥ 16, для всех ≥ 10; разные, 10–110 знаков, с заглавной, повелительные, без эмодзи и «взрослого», kid[0] — стишок' + (lint.length ? ' — ' + lint.slice(0, 3).join('; ') : ''),
+                L.kid.length >= 14 && L.adult.length >= 16 && L.all.length >= 10 && new Set(T0).size === T0.length && L.kid[0] === 'Прочитай Деду Морозу стишок!' && !lint.length);
+            t('викторина, задания: выключатель bs_quiz_task — по умолчанию вкл, «false» — выкл', TQ.on() === true && (TX.store.bs_quiz_task = 'false', TQ.on() === false) && (delete TX.store.bs_quiz_task, TQ.on() === true));
+        }
+        // ход по коду: телефоны видят таблицу, задание только через выключатель и quizTaskAt после таблицы, таймер, пауза, музыка, строка лобби
+        const tCalls = (src78.match(/(?<!function )\btask\(\)/g) || []).length;
+        t('викторина, задания: телефонам — таблица (stOut: task → board, с местами), служба и quiz.html не меняются',
+            /ph: G\.ph === 'boot' \? 'lobby' : G\.ph === 'task' \? 'board' : G\.ph,/.test(src78) && /if \(G\.ph === 'board' \|\| G\.ph === 'final' \|\| G\.ph === 'task'\) o\.res = places\(\);/.test(src78));
+        t('викторина, задания: next() — задание только через quizTaskOn() && quizTaskAt(G.i, G.qs.length), после таблицы (вызовов task(): ' + tCalls + ')',
+            /if \(G\.i % 5 === 0\) \{[^\n]*return; \}\n\s*if \(quizTaskOn\(\) && quizTaskAt\(G\.i, G\.qs\.length\)\) return task\(\);\n\s*ask\(\);/.test(src78) && tCalls === 2);
+        t('викторина, задания: таймер timers.tk снимает clearAll; пауза — «Продолжить» возвращает задание; this.start знает фазу task; задание заранее — в конце reveal',
+            /function clearAll\(\) \{[^\n]*clearTimeout\(timers\.tk\)/.test(src78) && /function resume\(\) \{[\s\S]{0,300}if \(h === 'task'\) return taskShow\(\);/.test(src78) &&
+            /\/\^\(q\|rev\|board\|hold\|pause\|final\|task\)\$\/\.test\(G\.ph\)/.test(src78) && /taskPrep\(\);[^\n]*\n\s*afterVoice\(next, QZ_REV\);/.test(src78));
+        t('викторина, задания: строка лобби «Задания гостям» (‹ Вкл/Выкл ›, bs_quiz_task) после «Вопросов»; ОК защищён 1,5 с; пульс телефонам через интернет раз в 30 с',
+            /\['way', 'set', 'num', 'task', 'voice', 'vol'\]/.test(src78) && /o\.push\('set', 'num', 'task', 'voice'\)/.test(src78) && /lsSet\(QZ_TASK, quizTaskOn\(\) \? 'false' : '1'\)/.test(src78) &&
+            /'Задания гостям'/.test(src78) && src78.indexOf('function taskEnter') > 0 && /QZ_TASK_GUARD/.test(src78.slice(src78.indexOf('function taskEnter'), src78.indexOf('function taskEnter') + 600)) &&
+            /if \(G\.net && now - G\.taskBeat > QZ_TASK_BEAT\) \{ G\.taskBeat = now; netPub\(netSt\(stOut\(\)\)\); \}/.test(src78));
+    }
     t('викторина: новый ключ — 2 минуты после QR отказ ключа не выключает голос и не помечает модели (документация: новый ключ включается до минуты, сперва 401)',
         /function quizKeyFresh\(\) \{ var d = Date\.now\(\) - \(qz\(\)\.keyAt \|\| 0\); return d >= 0 && d < 120000; \}/.test(src78) && /Z\.keyAt = Date\.now\(\)/.test(src78)
         && /if \(qz\(\)\.keyAt === ka && quizVoiceOn\(\)\) next\(i, plainCfg\)/.test(src78) && /if \(!viaInt && ist === 0\) Z\.noInt = true;/.test(src78) && !/st !== 0 && !keyBad/.test(src78)
