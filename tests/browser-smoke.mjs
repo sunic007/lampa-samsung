@@ -3385,7 +3385,7 @@ async function quizSmoke(width) {
             rep.steps.push({ taskRow: [r0, r1, r2, r3, r4] });
             if (ra !== 'task' || r0.k !== 'Задания гостям' || r0.cut || r0.v !== '‹ Выкл ›' || r1.v !== '‹ Рулетка ›' || r1.ls !== '1' || r2.v !== '‹ Мандарин ›' || r2.ls !== 'mand' || r3.v !== '‹ Выкл ›' || r3.ls !== 'false' ||
                 r4.v !== '‹ Рулетка ›' || r4.ls !== '1' || [r0, r1, r2].some(r => r.vcut || r.hcut || !/ · влево и вправо — выбрать$/.test(r.hint)) ||
-                !/Дед Мороз даёт задания гостям/.test(r0.hint) || !/Рулетка выбирает гостя/.test(r1.hint) || !/Мандарин по кругу/.test(r2.hint))
+                !/^Без заданий — вопросы идут подряд/.test(r0.hint) || !/Рулетка выбирает гостя/.test(r1.hint) || !/Мандарин по кругу/.test(r2.hint))
                 fail(name + ': строка лобби «Задания гостям» — ' + JSON.stringify({ area: ra, r0, r1, r2, r3, r4 }));
             await budget('лобби со строкой «Задания гостям»');
             for (let i = 0; i < 12 && (await scr()).area !== 'start'; i++) await key('down');
@@ -3656,22 +3656,26 @@ async function quizLayout(width, height) {
 }
 /* «Горячий мандарин» (владелец 2026-12-31: «Нужно больше идей для игр кроме викторины — что ещё для гостей»): перерыв гостям в режиме
  * «Мандарин» (строка лобби «Задания гостям», bs_quiz_task = 'mand'). Служба подменена в странице (4 игрока, «Аня» — «Ребёнок»), Gemini —
- * заглушка: вступление ведущего на 1920 звучит 6 с — музыка всё равно не позже ~4 с. Перерыв 1: вступление → весёлый мотив по кругу
- * (звук «running», мотив «mand-…» своей шиной, фон молчит, без отсчёта) → ОК — «Стоп! У кого мандарин?» (вспышка, мотив оборван) →
- * влево — задание малышу (стишок; голос «У кого мандарин — …» через 0,6 с), вправо, вправо, влево — взрослому (голос — одному последнему)
- * → ОК сразу после смены — не засчитан, через 1,6 с — всем по +200, «Всем по +200 очков!» не меньше 3,5 с → следующий вопрос; телефоны
- * (состояния службе) весь перерыв видят таблицу. Перерыв 2: «Назад» в музыке — пауза (мотив стоп, фон обычный), «Продолжить» — музыка
- * заново, ОК — «Стоп!», ОК — задание для всех, «Закончить» — лобби. Каждый шаг — бюджет экрана (≤ 200 узлов, текст ≥ 28/19 px,
- * безопасная зона 5 %), подсказка не обрезана, анимации — только transform/opacity; снимки mand-*-<ширина>.png. mute — без звука и
- * без голоса (bs_quiz_music = false, bs_quiz_voice = 0): музыка через 3 с, «Стоп!» сам по часам ТВ со вспышкой, 20 с без нажатий —
- * задание для всех.   node tests/browser-smoke.mjs --quiz-mand [--quiz-w 1280] [--shots <папка>] (и в --quiz-only на 1920 и 1280) */
+ * заглушка: вступление ведущего на 1920 звучит 6 с. Перерыв 1 (первый в игре — с правилом «Музыка стихнет — у кого мандарин, тому и
+ * задание!» на экране и голосом): музыка не раньше 7 с и не позже 12 с → весёлый мотив по кругу (звук «running», мотив «mand-…» своей
+ * шиной, фон молчит, без отсчёта) → ОК — «Стоп! У кого мандарин?» (вспышка, мотив оборван) → влево — задание малышу (стишок, озвучен
+ * впрок; память вечера не пишется — засчитает ОК), влево, вправо, вправо — малышу, потом взрослому (голос — одному последнему) → ОК сразу
+ * после смены — не засчитан, через 1,6 с — всем по +200, «Всем по +200 очков!» не меньше 3,5 с → следующий вопрос; телефоны (состояния
+ * службе) весь перерыв видят таблицу. Перерыв 2: на 1920 голос вступления дольше 4 с — мотив под ним тише; «Назад» в музыке — пауза
+ * (мотив стоп, фон обычный), «Продолжить» — музыка заново, ОК — «Стоп!», ОК — задание для всех, «Закончить» — лобби. Каждый шаг — бюджет
+ * экрана (≤ 200 узлов, текст ≥ 28/19 px, безопасная зона 5 %), подсказка не обрезана, анимации — только transform/opacity; снимки
+ * mand-*-<ширина>.png. mute — без звука и без голоса (bs_quiz_music = false, bs_quiz_voice = 0), заставка Lampa — через 1 минуту
+ * (своя, без сети): музыка через 7 с, «Стоп!» сам по часам ТВ со вспышкой, 20 с без нажатий — задание для всех; заставка над заданием —
+ * настоящий ОК (Enter) снимает её и в игру не идёт; сама заставка за игру не приходит (ревью B1, T2).
+ *   node tests/browser-smoke.mjs --quiz-mand [--quiz-w 1280] [--shots <папка>] (и в --quiz-only на 1920 и 1280) */
 async function quizMandSmoke(width, mute) {
     const height = Math.round(width * 9 / 16), name = '«Горячий мандарин» ' + width + '×' + height + (mute ? ' без звука' : ''), minPx = width >= 1920 ? Math.round(28 * width / 1920) : 19;
     const rep = report['quizMand_' + width + (mute ? '_mute' : '')] = { steps: [], dom: [] };
     const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
     const CAT = { b: 'smoke', sets: { ny: 'Новый год и зима' }, q: [] };
     for (let i = 1; i <= 12; i++) CAT.q.push({ id: 'mand-' + i, l: 'ru', set: 'ny', d: 1, q: 'Проверочный вопрос номер ' + i + ' про зиму и праздник?', a: ['Верный ' + i, 'Второй ' + i, 'Третий ' + i, 'Четвёртый ' + i], c: 0, x: 'Пояснение к вопросу.' });
-    const FAKE = 'AIzaSmokeFakeKey0123456789abcdefghijk', HI = 'Ого-го! Горячий мандарин! Передавайте мандарин по кругу!', STOP = 'Стоп! У кого мандарин?';
+    const FAKE = 'AIzaSmokeFakeKey0123456789abcdefghijk', HI = 'Ого-го! Горячий мандарин! Передавайте мандарин по кругу!', STOP = 'Стоп! У кого мандарин?', RULE = 'Музыка стихнет — у кого мандарин, тому и задание!';
+    const HINT_TASK = /^ОК — молодцы, всем \+200 · влево — малышу · вправо — взрослому · вниз — для всех/;
     const tts = [], lc = s => s.charAt(0).toLowerCase() + s.slice(1);
     const pcm = sec => Buffer.alloc(Math.round(48000 * sec)).toString('base64');   // тишина нужной длины: PCM 24 кГц, 16 бит
     const ctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' }), page = await ctx.newPage();
@@ -3679,7 +3683,7 @@ async function quizMandSmoke(width, mute) {
     try {
         await page.addInitScript(([fake, mute]) => { try {
             const ls = { bs_gh_update: 'false', bs_look_asked: '1', bs_home_style: 'stream', bs_yt_key: fake, bs_quiz_set: 'ny', bs_quiz_n: '10', bs_quiz_task: 'mand', bs_quiz_voice: mute ? '0' : '1' };
-            if (mute) ls.bs_quiz_music = 'false';
+            if (mute) { ls.bs_quiz_music = 'false'; ls.screensaver_time = '1'; ls.screensaver_type = 'bs_test'; }   // заставка Lampa через минуту, своя (без сети)
             for (const k in ls) localStorage.setItem(k, ls[k]);
         } catch (e) {} }, [FAKE, !!mute]);
         await ctx.route(/\/quiz\.json(\?|$)/, r => r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(CAT) }));
@@ -3697,6 +3701,15 @@ async function quizMandSmoke(width, mute) {
         await page.goto(base + 'index.html');
         const up = await page.waitForFunction(() => !!window.Lampa && !!window.BSStream && !!window.BSStream._quiz && !!window.BSTelegram && !!window.appready, null, { timeout: 90000 }).then(() => true, () => false);
         if (!up) return fail(name + ': Lampa не загрузилась за 90 с');
+        // заставка Lampa: своя (чёрный слой, без сети) и журнал её появлений (man — показали сами)
+        await page.evaluate(() => {
+            window.__svStart = []; window.__svMan = false;
+            const S = window.Lampa && window.Lampa.Screensaver;
+            if (!S || !S.class_list || !S.listener) return;
+            S.class_list.bs_test = function () { let el = null; this.create = () => { el = document.createElement('div'); el.className = 'bs-test-saver'; el.style.cssText = 'position:absolute;left:0;top:0;right:0;bottom:0;background:#000'; };
+                this.render = () => el; this.destroy = () => { if (el && el.parentNode) el.parentNode.removeChild(el); el = null; }; };
+            S.listener.follow('start', () => window.__svStart.push({ t: Date.now(), man: window.__svMan }));
+        });
         await page.waitForTimeout(1500);
         const who = [{ n: 'Мадина', c: 0 }, { n: 'Тимур', c: 4 }, { n: 'Аня', c: 6, kid: true }, { n: 'Бабушка', c: 2 }];
         await page.evaluate(who => {
@@ -3744,14 +3757,15 @@ async function quizMandSmoke(width, mute) {
         const v0 = await view();
         rep.steps.push({ intro: v0 });
         if (!okT || v0.ph !== 'task' || v0.st !== 'intro') return fail(name + ': перерыв «Горячий мандарин» не начался (' + JSON.stringify({ okT, ph: v0.ph, task: v0.task, pt: v0.pt, sub: v0.sub }) + ')');
-        if (v0.pt !== 'Горячий мандарин!' || v0.tk !== 'Передавайте мандарин по кругу!' || v0.sub !== 'Горячий мандарин' || !/bs-qz--mand/.test(v0.cls) || v0.icon === 'none' || v0.cut)
+        if (v0.pt !== 'Горячий мандарин!' || v0.tk !== 'Передавайте мандарин по кругу! ' + RULE || v0.sub !== 'Горячий мандарин' || !/bs-qz--mand/.test(v0.cls) || v0.icon === 'none' || v0.cut)
             fail(name + ': вступление — ' + JSON.stringify(v0));
         await page.waitForTimeout(500);                           // появление (0,45 с)
         await budget('вступление'); await shot('intro');
-        // музыка: без голоса — через 3 с; голос дольше (6 с на 1920) — не позже ~4 с (вступление игру не держит)
-        const tMus = await page.evaluate(() => new Promise(res => { const t0 = window.__mT0, iv = setInterval(() => { const x = window.BSStream._quiz.cur().bs.state(); if (x.task && x.task.st !== 'intro') { clearInterval(iv); res(Date.now() - t0); } else if (Date.now() - t0 > 9000) { clearInterval(iv); res(-1); } }, 20); }));
+        // музыка (первый перерыв — с правилом): без голоса — через 7 с; ведущий дольше (вступление 6 с и правило на 1920) — когда
+        // договорит, но не позже ~12 с
+        const tMus = await page.evaluate(() => new Promise(res => { const t0 = window.__mT0, iv = setInterval(() => { const x = window.BSStream._quiz.cur().bs.state(); if (x.task && x.task.st !== 'intro') { clearInterval(iv); res(Date.now() - t0); } else if (Date.now() - t0 > 15000) { clearInterval(iv); res(-1); } }, 20); }));
         rep.steps.push({ musicAt: tMus });
-        if (tMus < 2900 || tMus > 4600) fail(name + ': музыка через ' + tMus + ' мс от начала перерыва (нужно 3–4,6 с)');
+        if (tMus < 6900 || tMus > 12600) fail(name + ': музыка через ' + tMus + ' мс от начала перерыва (нужно 7–12,6 с)');
         let v1 = await view();
         for (let k = 0; k < 10 && !mute && v1.mel && v1.mel.on && v1.mel.mu !== 0; k++) { await page.waitForTimeout(50); v1 = await view(); }
         rep.steps.push({ music: v1 });
@@ -3790,27 +3804,29 @@ async function quizMandSmoke(width, mute) {
             if (!tr1.some(x => x.ev === 'play' && x.x === STOP)) fail(name + ': «Стоп! У кого мандарин?» голосом не прозвучало');
         }
         await shot('stop');
-        let done1 = false;
+        let done1 = false, svAt = 0;
         if (!mute) {
             await key('left'); const v3 = await view();
             rep.steps.push({ kid: v3 });
             if (v3.st !== 'task' || !v3.task || v3.task.kind !== 'kid' || v3.task.text !== 'Прочитай Деду Морозу стишок!' || v3.pt !== 'У кого мандарин —' || v3.tk !== 'прочитай Деду Морозу стишок!' || v3.cut ||
-                !/^ОК — молодцы, всем \+200 · вправо — другое задание · влево — задание взрослому/.test(v3.hint)) fail(name + ': влево — не задание малышу (стишок) — ' + JSON.stringify(v3));
+                !HINT_TASK.test(v3.hint)) fail(name + ': влево — не задание малышу (стишок) — ' + JSON.stringify(v3));
             const sayK = await until(() => tts.some(x => x.text === 'У кого мандарин — прочитай Деду Морозу стишок!'), 3000);
             if (!sayK) fail(name + ': голос задания малышу не «У кого мандарин — прочитай Деду Морозу стишок!» (' + tts.map(x => x.text).slice(-4).join(' | ') + ')');
-            const poem = await page.evaluate(() => [localStorage.getItem('bs_quiz_poem'), window.BSStream._quiz.task.evening(Date.now())]);
-            if (!poem[0] || poem[0] !== poem[1]) fail(name + ': стишок показан, а память вечера не записана (' + JSON.stringify(poem) + ')');
+            // стишок засчитывает ОК (ревью B2, B5): показан — память вечера не тронута
+            const poem = await page.evaluate(() => localStorage.getItem('bs_quiz_poem'));
+            if (poem !== null) fail(name + ': стишок только показан, а память вечера уже записана (' + poem + ')');
             await page.waitForTimeout(500);
             await budget('задание малышу'); await quizFit(page, rep, name, 'задание малышу', ['.bs-qz__pause'], { h: 0.15, gap: 0.5 }); await shot('task-kid');
-            // вправо, вправо, влево — экран сразу; голос — одному последнему заданию (через 0,6 с после нажатий)
+            // влево, вправо, вправо — экран сразу: влево ещё раз — другое детское (не стишок), вправо — взрослому, ещё раз — другое
+            // взрослое; голос — одному последнему заданию (через 0,6 с после нажатий)
             const nR = tts.length;
-            await key('right'); const k1 = (await scr()).task; await key('right'); const k2 = (await scr()).task; await key('left'); const k3 = (await scr()).task;
+            await key('left'); const k1 = (await scr()).task; await key('right'); const k2 = (await scr()).task; await key('right'); const k3 = (await scr()).task;
             await page.waitForTimeout(1400);
             const sayR = tts.slice(nR).map(x => x.text).filter(x => /^У кого мандарин — /.test(x)), v4 = await view();
             rep.steps.push({ keys: { k1, k2, k3, say: sayR } });
-            if (!k1 || k1.kind !== 'kid' || k1.text === v3.task.text || !k2 || k2.kind !== 'kid' || k2.text === k1.text || !k3 || k3.kind !== 'adult' || v4.tk !== lc(k3.text) || !/влево — задание малышу/.test(v4.hint))
-                fail(name + ': вправо/влево — не те задания (' + JSON.stringify({ k1, k2, k3, tk: v4.tk, hint: v4.hint }) + ')');
-            if (sayR.length !== 1 || !k3 || sayR[0] !== 'У кого мандарин — ' + lc(k3.text)) fail(name + ': вправо, вправо, влево — голос не один раз или не последнему заданию (' + JSON.stringify(sayR) + ')');
+            if (!k1 || k1.kind !== 'kid' || k1.text === v3.task.text || !k2 || k2.kind !== 'adult' || !k3 || k3.kind !== 'adult' || k3.text === k2.text || v4.tk !== lc(k3.text) || !HINT_TASK.test(v4.hint))
+                fail(name + ': влево/вправо — не те задания (' + JSON.stringify({ k1, k2, k3, tk: v4.tk, hint: v4.hint }) + ')');
+            if (sayR.length !== 1 || !k3 || sayR[0] !== 'У кого мандарин — ' + lc(k3.text)) fail(name + ': влево, вправо, вправо — голос не один раз или не последнему заданию (' + JSON.stringify(sayR) + ')');
             await budget('задание взрослому'); await shot('task-adult');
             // ОК сразу после смены задания — не засчитан (1,5 с); потом ОК — всем по +200; дребезг ОК итог не пропускает
             await key('right'); await key('ok');
@@ -3836,6 +3852,18 @@ async function quizMandSmoke(width, mute) {
             await page.waitForTimeout(500);
             await budget('задание для всех'); await quizFit(page, rep, name, 'задание для всех', ['.bs-qz__pause'], { h: 0.15, gap: 0.5 }); await shot('task-all');
             await page.waitForTimeout(1100);
+            // заставка Lampa над заданием (ревью B1, T2): настоящий ОК (Enter) её снимает — ядро на keydown, а ОК берёт на keyup, — и в игру
+            // этот ОК не идёт («молодцы, всем +200» — нет); следующий ОК, через 0,8 с, — да
+            const sv0 = await page.evaluate(() => { const S = window.Lampa.Screensaver; window.__svMan = true; try { S.show('bs_test'); } finally { window.__svMan = false; } return S.isWorked(); });
+            await page.waitForTimeout(400);
+            await shot('saver');
+            await page.keyboard.press('Enter');
+            await page.waitForTimeout(250);
+            const sv1 = await page.evaluate(() => ({ worked: window.Lampa.Screensaver.isWorked(), done: !!(window.BSStream._quiz.cur().bs.state().task || {}).done, at: Date.now() }));
+            rep.steps.push({ saver: { sv0, sv1 } });
+            if (!sv0 || sv1.worked || sv1.done) fail(name + ': заставка над заданием — не снялась или ОК, что её снял, дошёл до игры (' + JSON.stringify({ sv0, sv1 }) + ')');
+            svAt = sv1.at;
+            await page.waitForTimeout(700);
             const before = (await scr()).scores.map(x => x.s);
             await page.evaluate(() => { const s = window.BSStream._quiz.cur(), t0 = Date.now(); window.__qzHold = 0; s.bs.enter();
                 const iv = setInterval(() => { const x = window.BSStream._quiz.cur(); if (!x || x.bs.state().ph === 'q') { window.__qzHold = Date.now() - t0; clearInterval(iv); } }, 40); });
@@ -3854,12 +3882,28 @@ async function quizMandSmoke(width, mute) {
             if (iq < 1 || phs.slice(0, iq).some(x => x.ph !== 'board')) fail(name + ': телефонам во время перерыва — не таблица (' + phs.map(x => x.ph).join() + ')');
             if (!mute && (await view()).mel.quiet) fail(name + ': после перерыва фоновая музыка осталась в тишине');
         }
+        if (mute) {
+            // заставка Lampa (1 минута) сама за игру не пришла: пульт молчит, а таймер заставки игра сбрасывает раз в 30 с (ревью B1, T2);
+            // ждём 65 с после последнего сброса ядром (снятие заставки Enter)
+            const rest = (svAt || Date.now()) + 65000 - Date.now();
+            if (rest > 0) await page.waitForTimeout(rest);
+            const auto = await page.evaluate(() => ({ auto: window.__svStart.filter(x => !x.man).length, ph: window.BSStream._quiz.cur().bs.state().ph }));
+            rep.steps.push({ saverAuto: auto });
+            if (auto.auto) fail(name + ': заставка Lampa закрыла идущую игру сама (' + JSON.stringify(auto) + ')');
+            await shot('saver-65s');
+        }
         // ---- перерыв 2 (со звуком): пауза в музыке, «Продолжить» — музыка заново; ОК — «Стоп!», ОК — для всех; «Закончить» — лобби ----
         if (!mute && done1) {
             await page.waitForTimeout(400);
             await page.evaluate(() => { window.__qzSt = []; window.BSStream._quiz.voice.trace(true); window.BSStream._quiz.cur().bs.task(); });
             const m0 = await until(async () => { const x = await scr(); return x && x.task && x.task.st === 'music' ? x.task : null; }, 6000);
-            await page.waitForTimeout(400);
+            // ведущий ещё говорит (вступление 6 с на 1920), а музыка началась (4 с) — мотив тише (ревью B:gap4, U:gap4, T:gap1); голос
+            // короткий (1280) — мотив обычной громкости
+            const tgs = [];
+            for (let k = 0; k < 10; k++) { const m = (await view()).mel; tgs.push(Math.round(m.tg * 1000) / 1000); if (width >= 1920 ? m.tg >= 0 && m.tg <= 0.15 : m.tg >= 0.3) break; await page.waitForTimeout(60); }
+            rep.steps.push({ duck: tgs });
+            if (!m0 || (width >= 1920 ? !tgs.some(x => x >= 0 && x <= 0.15) : !(tgs[tgs.length - 1] >= 0.3))) fail(name + ': мотив под голосом ведущего ' + (width >= 1920 ? 'не тише' : 'тише без голоса') + ' (' + JSON.stringify(tgs) + ')');
+            await page.waitForTimeout(200);
             await key('back'); await page.waitForTimeout(300);
             const h1 = await view();
             rep.steps.push({ hold: h1 });
@@ -3877,7 +3921,7 @@ async function quizMandSmoke(width, mute) {
             await page.waitForTimeout(1100);
             await key('ok'); const a2 = await view();
             rep.steps.push({ all: { s2: s2.st, a2 } });
-            if (s2.st !== 'stop' || a2.st !== 'task' || !a2.task || a2.task.kind !== 'all' || a2.pt !== 'Дорогие гости!' || a2.tk !== a2.task.text || !/^ОК — молодцы, всем \+200 · вправо — другое задание · влево — задание малышу/.test(a2.hint))
+            if (s2.st !== 'stop' || a2.st !== 'task' || !a2.task || a2.task.kind !== 'all' || a2.pt !== 'Дорогие гости!' || a2.tk !== a2.task.text || !HINT_TASK.test(a2.hint))
                 fail(name + ': ОК в «Стоп!» — не задание для всех (' + JSON.stringify({ s2: s2.st, a2 }) + ')');
             const sayA = await until(() => tts.some(x => x.text === 'Дорогие гости! ' + (a2.task && a2.task.text)), 3000);
             if (!sayA) fail(name + ': голос задания для всех не «Дорогие гости! …»');
