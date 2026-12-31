@@ -355,8 +355,8 @@ function run(t) {
         const s = screen({ tizen: { version: '3.0.0', packageId: OUR }, site: '2.4.100' });
         t('ревью 1, B3: сайт, ядро открывает «Викторину» первым экраном (ссылка ?component=bs_quiz) — не игра, на главную', s.reg && !s.real && !s.err && s.x.calls.replace.length === 1);
     }
-    // T2: решает версия только НАШЕГО пакета — 0SG81L944p (config.xml; тот же id у запасного svcId в bstg.js и у
-    // tools/tv_install.py): в другом приложении Tizen с версией ≥ 2.4.99 службы 0SG81L944p.LampaService нет
+    // T2: решает версия только НАШЕГО пакета — 0SG81L944p (config.xml; тот же id у запасного svcId в bstg.js; пакеты владельца
+    // собраны с тем же config.xml): в другом приложении Tizen с версией ≥ 2.4.99 службы 0SG81L944p.LampaService нет
     {
         const r = seen({ tizen: { version: '3.0.0', packageId: 'XYZ' } }, 'чужое приложение Tizen 3.0.0');
         t('ревью 1, T2: чужое приложение Tizen (packageId XYZ, версия 3.0.0) с нашими модулями без BS_ANDROID: «Викторины» нет' + why(r), r.hidden && !r.errs.length);
@@ -368,7 +368,7 @@ function run(t) {
         t('ревью 1, T2: чужое приложение Tizen, «Викторина» первым экраном — не игра, на главную', s.reg && !s.real && !s.err && s.x.calls.replace.length === 1);
     }
     // B5: разовый сбой первого вызова Tizen не прячет «Викторину» до перезапуска Lampa (и на ТВ владельца): сбой не запоминаем,
-    // следующая постройка вкладок спросит снова; удачное чтение — одно за запуск; постоянный сбой — не больше 3 попыток
+    // следующая постройка вкладок спросит снова; удачное чтение — одно за запуск; постоянный сбой — не больше 5 попыток
     {
         const x = mk({ tizen: 'throw-once', store: { bs_svc_mine: '["netflix","ny","sec_quiz"]' } });
         const a = home(x, 'ny', 'movie'), b = home(x, 'ny', 'tv');
@@ -378,8 +378,8 @@ function run(t) {
         const y = mk({ tizen: 'throw', store: { bs_svc_mine: '["netflix","ny","sec_quiz"]' } });
         let e = null;
         try { for (let i = 0; i < 6; i++) { home(y, 'ny', 'movie'); secQuiz(y).has(); secIds(y); } } catch (er) { e = er; }
-        t('ревью 1, B5: Tizen бросает всегда — «Викторины» нет, без исключений, попыток за запуск не больше 3 (вызовов ' + y.calls.tizen + ')',
-            !e && y.calls.tizen >= 1 && y.calls.tizen <= 3 && secQuiz(y).has() === false && secIds(y).indexOf('sec_quiz') < 0);
+        t('ревью 1, B5: Tizen бросает всегда — «Викторины» нет, без исключений, попыток за запуск не больше 5 (вызовов ' + y.calls.tizen + ')',
+            !e && y.calls.tizen >= 2 && y.calls.tizen <= 5 && secQuiz(y).has() === false && secIds(y).indexOf('sec_quiz') < 0);
     }
 }
 module.exports = run;

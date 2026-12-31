@@ -2333,23 +2333,38 @@ var BSStream = (function () {
      * через твой инсталлер, а ты обновил, а там есть викторина, но они не могут подключиться»). Игроки входят через службу ТВ
      * (service/service.js v7+ и её страница service/quiz.html), а служба приходит только с пакетом .wgt: обновление модулей
      * с GitHub (update.js) меняет JS, но не службу. Поэтому решает версия УСТАНОВЛЕННОГО пакета — tizen…appInfo.version (её
-     * же читает update.js; BS_REMOTE_VERSION и BS_PACKAGE_VERSION — версия модулей, не пакета):
-     *  • 2.4.99 и новее — служба v7 (публичный пакет 2.4.99; с новым кодом ТВ совместима — tests/browser-smoke.mjs
+     * же читает update.js; BS_REMOTE_VERSION и BS_PACKAGE_VERSION — версия модулей, не пакета), и только НАШЕГО пакета —
+     * appInfo.packageId 0SG81L944p (src/config.xml; служба — 0SG81L944p.LampaService, тот же id у запасного svcId в bstg.js;
+     * пакеты владельца собраны с тем же config.xml):
+     *  • наш пакет 2.4.99 и новее — служба v7 (публичный пакет 2.4.99; с новым кодом ТВ совместима — tests/browser-smoke.mjs
      *    --quiz-only на service.js и quiz.html тега v2.4.99) или v8 (пакеты владельца и 2.4.100) — «Викторина» видна, и в
      *    первый же запуск после обновления модулей (решение синхронное — без позднего появления);
      *  • пакет старее (служба v6 без игры), нет tizen.application (браузер, сайт, MSX), Android-плагин (BS_ANDROID — и когда
-     *    плагин поставлен в чужую Lampa на ТВ Samsung со своей версией) — не видна.
-     * Решается сразу, когда строятся вкладки: без запросов и ожидания (правило 25), один вызов Tizen за запуск. Не видна —
-     * нет вида в капсуле «Нового года» (tabsBar), нет раздела sec_quiz (и сохранённого в «Моих сервисах»), ядро не открывает
-     * её первым экраном запуска (QuizComp, 30-home.js).
+     *    плагин поставлен в чужую Lampa на ТВ Samsung со своей версией), страница сайта sunic.stream/lampa (BS_SITE_VERSION
+     *    из .github/msx/site/lampa/index.php — и внутри чужого приложения Tizen: модуль TizenBrew, чужой .wgt с адресом
+     *    сайта), любое чужое приложение Tizen (другой packageId: его версия — не версия нашего пакета) — не видна.
+     * Решается сразу, когда строятся вкладки: без запросов и ожидания (правило 25); удачное чтение Tizen — одно за запуск.
+     * Вызов Tizen бросил — не видна, но сбой не запоминаем (разовый сбой не прячет её до перезапуска и на ТВ владельца):
+     * следующая постройка вкладок спросит снова, всего не больше QZ_GATE_TRY раз за запуск. Не видна — нет вида в капсуле
+     * «Нового года» (tabsBar), нет раздела sec_quiz (и сохранённого в «Моих сервисах»), ядро не открывает её первым экраном
+     * запуска (QuizComp, 30-home.js).
      * Выключатель для проверок и поддержки — localStorage bs_quiz_gate: 'show' — видна везде (и первым экраном),
      * 'hide' — не видна нигде; иное значение или нет — как выше. */
-    var QZ_GATE = 'bs_quiz_gate', QZ_GATE_PKG = 2004099, qzPkg = -1;
-    /** Версия установленного пакета .wgt числом (2.4.99 → 2004099, как num() в update.js); нет Tizen или версии — 0. Раз за запуск. */
+    var QZ_GATE = 'bs_quiz_gate', QZ_GATE_PKG = 2004099, QZ_GATE_APP = '0SG81L944p', QZ_GATE_TRY = 5, qzPkg = -1, qzPkgBad = 0;
+    /** Версия установленного пакета .wgt числом (2.4.99 → 2004099, как num() в update.js); 0 — нет Tizen (браузер, MSX,
+     *  Android), не наш пакет (packageId не QZ_GATE_APP) или нет версии — это запоминаем до перезапуска. Вызов Tizen бросил —
+     *  0 без запоминания (не больше QZ_GATE_TRY попыток за запуск). */
     function quizPkgNum() {
-        var m = null;
+        var a = null, m = null;
         if (qzPkg >= 0) return qzPkg;
-        try { m = /(\d+)\.(\d+)\.(\d+)/.exec(String(tizen.application.getCurrentApplication().appInfo.version || '')); } catch (e) { m = null; }
+        try {
+            if (typeof tizen === 'undefined' || !tizen || !tizen.application) { qzPkg = 0; return 0; }   // не приложение Tizen
+            a = tizen.application.getCurrentApplication().appInfo;
+        } catch (e) {
+            if (++qzPkgBad >= QZ_GATE_TRY) qzPkg = 0;
+            return 0;
+        }
+        try { if (a && a.packageId === QZ_GATE_APP) m = /(\d+)\.(\d+)\.(\d+)/.exec(String(a.version || '')); } catch (e) { m = null; }
         qzPkg = m ? +m[1] * 1e6 + +m[2] * 1e3 + +m[3] : 0;
         return qzPkg;
     }
@@ -2358,7 +2373,7 @@ var BSStream = (function () {
         var o = lsGet(QZ_GATE);
         if (o === 'show') return true;
         if (o === 'hide') return false;
-        try { if (window.BS_ANDROID) return false; } catch (e) { return false; }
+        try { if (window.BS_ANDROID || window.BS_SITE_VERSION) return false; } catch (e) { return false; }
         return quizPkgNum() >= QZ_GATE_PKG;
     }
     var SECS = [
