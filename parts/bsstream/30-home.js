@@ -10,12 +10,31 @@
             L.Component.add(C_EPS, EpisodesScreen);
             L.Component.add(C_SRC, SourceScreen);
             L.Component.add(C_KAR, KaraokeScreen);
-            L.Component.add(C_QZ, QuizScreen);                       // «Викторина» (78-quiz.js): без службы ТВ экран сам скажет, что игры нет
+            L.Component.add(C_QZ, QuizComp);                         // «Викторина» (78-quiz.js): где её не видно — первым экраном не открывается
             if (ytAvail()) L.Component.add(C_YT, YoutubeScreen);     // «YouTube» с переводом — только на ТВ Samsung
         }
         if (L.Api && L.Api.sources && !L.Api.sources[NP]) L.Api.sources[NP] = npSource();
         if (L.Api && L.Api.sources && !L.Api.sources[SVC_SRC]) L.Api.sources[SVC_SRC] = svcSource();
         topAllSrc();                                       // весь «Топ 10» (31-home-window.js) — и для экрана из истории Lampa
+    }
+    /** Экран «Викторина» для ядра (bs_quiz). Где её не видно (quizGate, 20-data-services.js: пакет старее 2.4.99, браузер, MSX,
+     *  Android), ядро всё равно может открыть её первым экраном запуска: «последнее место» (стартовая страница «последняя») или
+     *  ссылка ?component=bs_quiz (в браузере ядро само пишет экран в адрес). Тогда вместо игры — пустой экран, который сразу
+     *  уводит на главную «Стрима» (goHome — как «Назад» из восстановленной «Викторины», quizLeave): ни службы, ни quiz.json,
+     *  ни QR. Ядро создаёт экран раньше, чем кладёт его в историю (push$3: create$4, потом activities.push): пустая история —
+     *  первый экран запуска. С экрана (quizOpen; проверки BSStream._quiz.open()) — настоящая игра, как раньше. */
+    function QuizComp(object) {
+        var n = 1, html, gone = false;
+        try { n = (Lampa.Activity.all() || []).length; } catch (e) { n = 1; }
+        if (n > 0 || quizGate()) return new QuizScreen(object);
+        html = div('bs-qz-away');
+        this.create = function () { return this.render(); };
+        this.render = function (js) { return js ? html : $(html); };
+        // после того как ядро допишет этот экран (start, адрес) — заменить его главной; уже убран — ничего
+        this.start = function () { setTimeout(function () { if (gone) return; try { goHome(); } catch (e) { log('викторина: на главную', e && e.message); } }, 0); };
+        this.pause = function () {};
+        this.stop = function () {};
+        this.destroy = function () { gone = true; if (html.parentNode) html.parentNode.removeChild(html); };
     }
     /** Свой поиск; он уже на экране (полоса, «Ещё» → «Поиск», значок шапки) — второй такой экран не открываем. */
     function openSearch() {

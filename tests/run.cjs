@@ -9403,14 +9403,14 @@ async function serviceTests() {
         }
         {
             const n = mkSvp({}, { noIptv: true });
-            t('ревью 2.4.25 №6: в ядре нет плеера IPTV (Lampa.Player.iptv) — «Телеканалов» и «Музыки» среди разделов нет', n.M._svc.secList().map(c => c.id).join() === 'sec_sport,sec_relise,sec_karaoke,sec_quiz');
+            t('ревью 2.4.25 №6: в ядре нет плеера IPTV (Lampa.Player.iptv) — «Телеканалов» и «Музыки» среди разделов нет', n.M._svc.secList().map(c => c.id).join() === 'sec_sport,sec_relise,sec_karaoke');
         }
         V.secOpen('sec_music'); V.secOpen('sec_sport');
         t('мои сервисы A: «Музыка» — список IPTV music сразу в «Телеканалах»; «Спорт» — ОК на пункте плагина', p.opened.slice(2).join() === 'our:music,sport');
         const q = mkSvp({}, { hasOur: () => false }); delete q.ctx.BSTv.openOur;
         t('мои сервисы A: нет bstv.js с openOur — «Музыки» нет; разделов Lampa нет — нет и заголовка «Разделы Lampa» («Караоке» — в «Подборках»)',
-            q.M._svc.secList().map(c => c.id).join() === 'sec_tv,sec_sport,sec_relise,sec_karaoke,sec_quiz' && (delete q.ctx.BSTv, q.list.children.forEach(li => li.setAttribute('data-action', 'main')),
-                q.list.children.forEach(li => { const tx = li.querySelector('.menu__text'); if (tx) tx.textContent = 'x'; }), q.M._svc.secList().map(c => c.id).join() === 'sec_karaoke,sec_quiz') &&
+            q.M._svc.secList().map(c => c.id).join() === 'sec_tv,sec_sport,sec_relise,sec_karaoke' && (delete q.ctx.BSTv, q.list.children.forEach(li => li.setAttribute('data-action', 'main')),
+                q.list.children.forEach(li => { const tx = li.querySelector('.menu__text'); if (tx) tx.textContent = 'x'; }), q.M._svc.secList().map(c => c.id).join() === 'sec_karaoke') &&
             (q.M._svc.pick(), q.body.querySelectorAll('.bs-svp__sec').map(e => e.textContent).join('|') === 'Сервисы14|Подборки'));
         {   // владелец 2026-12-16 (фото ТВ): «когда захожу в раздел "В качестве" потом пропадают вкладки все и не только тут» —
             // экран раздела Lampa, открытый с вкладки главной: меню сверху с «Для вас» и строка вкладок с этим разделом остаются
@@ -19114,6 +19114,7 @@ async function serviceTests() {
     // «Горячий мандарин» (владелец 2026-12-31: «Нужно больше идей для игр кроме викторины — что ещё для гостей»): помощники и весь ход
     // перерыва на своих часах — tests/quiz-mand.cjs
     require('./quiz-mand.cjs')(t);
+    require('./quiz-gate.cjs')(t);
     t('викторина: новый ключ — 2 минуты после QR отказ ключа не выключает голос и не помечает модели (документация: новый ключ включается до минуты, сперва 401)',
         /function quizKeyFresh\(\) \{ var d = Date\.now\(\) - \(qz\(\)\.keyAt \|\| 0\); return d >= 0 && d < 120000; \}/.test(src78) && /Z\.keyAt = Date\.now\(\)/.test(src78)
         && /if \(qz\(\)\.keyAt === ka && quizVoiceOn\(\)\) next\(i, plainCfg\)/.test(src78) && /if \(!viaInt && ist === 0\) Z\.noInt = true;/.test(src78) && !/st !== 0 && !keyBad/.test(src78)

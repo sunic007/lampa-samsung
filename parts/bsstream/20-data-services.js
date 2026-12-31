@@ -525,6 +525,61 @@
     var COLL_ICO = { tr: 'crescent', dorama: 'fan', anime: 'sakura', ny: 'tree' };
     // «Телеканалы» и «Музыка» идут в плеере IPTV ядра (BSTv.start без него пункт не ставит) — нет его, нет и разделов
     function bsTv() { var B = window.BSTv, ok = false; try { ok = !!Lampa.Player && fn(Lampa.Player, 'iptv'); } catch (e) {} return ok && B && fn(B, 'open') ? B : null; }
+    /* «Викторина» — только там, где телефоны правда могут войти в игру (владелец 2026-12-31: «не хочу, чтобы кто не установил
+     * через твой инсталлер, а ты обновил, а там есть викторина, но они не могут подключиться»). Игроки входят через службу ТВ
+     * (service/service.js v7+ и её страница service/quiz.html), а служба приходит только с пакетом .wgt: обновление модулей
+     * с GitHub (update.js) меняет JS, но не службу. Поэтому решает версия УСТАНОВЛЕННОГО пакета — tizen…appInfo.version (её
+     * же читает update.js; BS_REMOTE_VERSION и BS_PACKAGE_VERSION — версия модулей, не пакета), и только НАШЕГО пакета —
+     * id приложения <packageId>.Lampa (quizOurApp: src/config.xml — 0SG81L944p.Lampa, пакеты владельца собраны с тем же
+     * config.xml; TV Installer может поставить пакет под другим id — тогда <новый>.Lampa, и служба при нём):
+     *  • наш пакет 2.4.99 и новее — служба v7 (публичный пакет 2.4.99; с новым кодом ТВ совместима — tests/browser-smoke.mjs
+     *    --quiz-only на service.js и quiz.html тега v2.4.99) или v8 (пакеты владельца и 2.4.100) — «Викторина» видна, и в
+     *    первый же запуск после обновления модулей (решение синхронное — без позднего появления);
+     *  • пакет старее (служба v6 без игры), нет tizen.application (браузер, сайт, MSX), Android-плагин (BS_ANDROID — и когда
+     *    плагин поставлен в чужую Lampa на ТВ Samsung со своей версией), страница сайта sunic.stream/lampa (BS_SITE_VERSION
+     *    из .github/msx/site/lampa/index.php — и внутри чужого приложения Tizen: модуль TizenBrew, чужой .wgt с адресом
+     *    сайта), любое чужое приложение Tizen (id приложения не <packageId>.Lampa: его версия — не версия нашего пакета) —
+     *    не видна.
+     * Решается сразу, когда строятся вкладки: без запросов и ожидания (правило 25); удачное чтение Tizen — одно за запуск.
+     * Вызов Tizen бросил — не видна, но сбой не запоминаем (разовый сбой не прячет её до перезапуска и на ТВ владельца):
+     * следующая постройка вкладок спросит снова, всего не больше QZ_GATE_TRY раз за запуск. Не видна — нет вида в капсуле
+     * «Нового года» (tabsBar), нет раздела sec_quiz (и сохранённого в «Моих сервисах»), ядро не открывает её первым экраном
+     * запуска (QuizComp, 30-home.js).
+     * Выключатель для проверок и поддержки — localStorage bs_quiz_gate: 'show' — видна везде (и первым экраном),
+     * 'hide' — не видна нигде; иное значение или нет — как выше. */
+    var QZ_GATE = 'bs_quiz_gate', QZ_GATE_PKG = 2004099, QZ_GATE_TRY = 5, qzPkg = -1, qzPkgBad = 0;
+    /** Наш ли пакет .wgt: id приложения — packageId + '.Lampa' (src/config.xml: 0SG81L944p.Lampa в пакете 0SG81L944p).
+     *  С 0SG81L944p не сравниваем (ревью 2, R1-1): TV Installer с 2.3.14 при отказе ТВ [118, -22] и без приложения с прежним
+     *  id ставит тот же пакет под случайным id из 10 знаков (WidgetInstaller retryWithNewId, PackageIdRenamer) — меняет
+     *  0SG81L944p в config.xml везде, одинаково: id приложения <новый>.Lampa, служба <новый>.LampaService (её id bstg.js svcId
+     *  и service.js берут из appInfo) — служба там есть, телефоны входят. Чужое приложение Tizen (XYZ.Other), appInfo без
+     *  packageId или без id — не наш. */
+    function quizOurApp(a) { var p = a && a.packageId; return typeof p === 'string' && p !== '' && a.id === p + '.Lampa'; }
+    /** Версия установленного пакета .wgt числом (2.4.99 → 2004099, как num() в update.js); 0 — нет Tizen (браузер, MSX,
+     *  Android), не наш пакет (quizOurApp) или нет версии — это запоминаем до перезапуска. Вызов Tizen бросил —
+     *  0 без запоминания (не больше QZ_GATE_TRY попыток за запуск). */
+    function quizPkgNum() {
+        var a = null, m = null;
+        if (qzPkg >= 0) return qzPkg;
+        try {
+            if (typeof tizen === 'undefined' || !tizen || !tizen.application) { qzPkg = 0; return 0; }   // не приложение Tizen
+            a = tizen.application.getCurrentApplication().appInfo;
+        } catch (e) {
+            if (++qzPkgBad >= QZ_GATE_TRY) qzPkg = 0;
+            return 0;
+        }
+        try { if (quizOurApp(a)) m = /(\d+)\.(\d+)\.(\d+)/.exec(String(a.version || '')); } catch (e) { m = null; }
+        qzPkg = m ? +m[1] * 1e6 + +m[2] * 1e3 + +m[3] : 0;
+        return qzPkg;
+    }
+    /** «Викторина» на этом устройстве: вид в «Новом годе», раздел, экран первым при запуске. Не бросает. */
+    function quizGate() {
+        var o = lsGet(QZ_GATE);
+        if (o === 'show') return true;
+        if (o === 'hide') return false;
+        try { if (window.BS_ANDROID || window.BS_SITE_VERSION) return false; } catch (e) { return false; }
+        return quizPkgNum() >= QZ_GATE_PKG;
+    }
     var SECS = [
         { id: 'sec_tv', name: 'Телеканалы', ico: 'tv', color: '#4FA3FF', has: function () { return !!bsTv(); }, go: function () { bsTv().open(); } },
         { id: 'sec_radio', name: 'Радио', ico: 'radio', color: '#FFB547', act: ['radio'], text: 'Радио', comp: 'radio' },
@@ -537,8 +592,9 @@
         { id: 'sec_mytorrents', name: 'Торренты', ico: 'torrent', color: '#C7A2FF', act: ['mytorrents'] },
         // «Караоке» (владелец 2026-12-11) — вкладкой сразу после «Нового года»; с 2.4.48 отмечается в «Мои сервисы», как всё
         { id: 'sec_karaoke', name: 'Караоке', ico: 'mic', color: '#FF5A5F', tile: '#8C1D2B', own: true, has: function () { return true; }, go: karOpen },
-        // «Викторина» (владелец 2026-12-30, 78-quiz.js): игроки с телефонов по Wi-Fi — тоже в капсуле видов «Нового года» (sub:quiz)
-        { id: 'sec_quiz', name: 'Викторина', ico: 'tree', color: '#FFD43B', tile: '#0F5C3C', own: true, has: function () { return true; }, go: quizOpen },
+        // «Викторина» (владелец 2026-12-30, 78-quiz.js): игроки с телефонов по Wi-Fi — тоже в капсуле видов «Нового года» (sub:quiz);
+        // только где телефоны могут войти (quizGate): иначе раздела нет и там, где его сохранили в «Моих сервисах»
+        { id: 'sec_quiz', name: 'Викторина', ico: 'tree', color: '#FFD43B', tile: '#0F5C3C', own: true, has: function () { return quizGate(); }, go: quizOpen },
         // «YouTube» с переводом (владелец 2026-12-16, 76-youtube.js) — только на ТВ Samsung (ytAvail); без него
         // раздела нет ни во вкладках, ни в «Мои сервисы»
         { id: 'sec_youtube', name: 'YouTube', ico: 'play', color: '#7AA7FF', tile: '#1F3A6E', own: true, has: function () { return ytAvail(); }, go: function () { ytOpen(); } }
@@ -1393,8 +1449,9 @@
                 var t = mk(sub, 'sub:' + k, KIND_NAME[k] || k, k === svcKind, 'bs-tab--sub');
                 if (k === svcKind) t.style.borderColor = svc.color;
             });
-            // «Новый год»: последний вид — «Викторина»; это не ряды, а свой экран (78-quiz.js): ОК открывает его (tab() в 30-home.js)
-            if (svc === NY) mk(sub, 'sub:quiz', 'Викторина', false, 'bs-tab--sub');
+            // «Новый год»: последний вид — «Викторина»; это не ряды, а свой экран (78-quiz.js): ОК открывает его (tab() в 30-home.js).
+            // Только где телефоны могут войти в игру (quizGate): иначе капсула кончается «Клипами»
+            if (svc === NY && quizGate()) mk(sub, 'sub:quiz', 'Викторина', false, 'bs-tab--sub');
         }
         if (phoneLook()) tabsTouch(bar);                            // телефон / планшет: ленту тянут пальцем (на ТВ — ничего)
         return bar;
