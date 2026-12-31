@@ -71,10 +71,11 @@ function mkQuiz(store, opt) {
     Au.prototype.play = function () { this.paused = false; };
     Au.prototype.pause = function () { this.paused = true; };
     Au.prototype.removeAttribute = function () {};
-    // заставка Lampa (Lampa.Screensaver ядра): сброс таймера, «показана», снять — событие stop подписчикам
-    const sv = { worked: false, resets: [], stops: 0, l: {} };
-    const saver = { listener: { follow(ty, f) { (sv.l[ty] = sv.l[ty] || []).push(f); }, remove(ty, f) { const a = sv.l[ty] || [], i = a.indexOf(f); if (i >= 0) a.splice(i, 1); } },
-        resetTimer() { sv.resets.push(now); }, isWorked() { return sv.worked; }, stopSlideshow() { sv.worked = false; sv.stops++; (sv.l.stop || []).slice().forEach(f => f({})); } };
+    // заставка Lampa (Lampa.Screensaver ядра): сброс таймера, показать (событие start), снять (stop; ядро шлёт его и без заставки —
+    // Controller.toggle('content') → toContent → stopSlideshow)
+    const sv = { worked: false, resets: [], stops: 0, l: {} }, send = ty => (sv.l[ty] || []).slice().forEach(f => f({}));
+    const saver = sv.api = { listener: { follow(ty, f) { (sv.l[ty] = sv.l[ty] || []).push(f); }, remove(ty, f) { const a = sv.l[ty] || [], i = a.indexOf(f); if (i >= 0) a.splice(i, 1); } },
+        resetTimer() { sv.resets.push(now); }, isWorked() { return sv.worked; }, show() { send('start'); sv.worked = true; }, stopSlideshow() { sv.worked = false; sv.stops++; send('stop'); } };
     const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
     const FD = function (...a) { return a.length ? new RD(...a) : new RD(now); };
     FD.now = () => now; FD.prototype = RD.prototype; FD.UTC = RD.UTC; FD.parse = RD.parse;
@@ -345,22 +346,23 @@ module.exports = function (t) {
         const Z = mkQuiz({ bs_quiz_task: 'mand', bs_quiz_n: '10' }), G = openQuiz(Z, 2, false), B = G.B, S = () => B.state(), sv = Z.sv;
         const l0 = sv.resets.length; Z.run(61000); const lob = sv.resets.length - l0;
         for (let i = 0; i < 14 && S().area !== 'start'; i++) B.move('down');
-        sv.worked = true; B.join({ pid: 'p7abcdefg', n: 'Дедушка', c: 5 }); const wake = { worked: sv.worked, stops: sv.stops };
+        sv.api.show(); B.join({ pid: 'p7abcdefg', n: 'Дедушка', c: 5 }); const wake = { worked: sv.worked, stops: sv.stops };
         B.enter(); const a0 = S().ph;                                 // ОК, что снял заставку (keyup), — не «Начать игру»
-        Z.run(900); B.enter(); Z.run(300); const a1 = S().ph, gs = Z.now();
+        Z.run(900); sv.api.stopSlideshow();                           // stop без заставки (Controller.toggle('content')) — ОК следом принимается
+        const gs = Z.now(); B.enter(); Z.run(300); const a1 = S().ph;
         const r0 = sv.resets.length; B.join({ pid: 'p8abcdefg', n: 'Дядя', c: 6 }); const r1 = sv.resets.length;   // заставки нет — вход телефона сбрасывает её таймер
         Z.run(150000); const rs = sv.resets.filter(x => x >= gs), gaps = [];
         for (let i = 1; i < rs.length; i++) gaps.push(rs[i] - rs[i - 1]);
-        t('мандарин, заставка: в лобби без игры таймер заставки не трогаем (' + lob + '); вход телефона будит экран (' + JSON.stringify(wake) + '), ОК, что снял заставку, — не «Начать игру» (' + [a0, a1] + ')',
+        t('мандарин, заставка: в лобби без игры таймер заставки не трогаем (' + lob + '); вход телефона будит экран (' + JSON.stringify(wake) + '), ОК, что снял заставку, — не «Начать игру», а после stop без заставки — да (' + [a0, a1] + ')',
             lob === 0 && wake.worked === false && wake.stops === 1 && a0 === 'lobby' && a1 === 'q' && r1 === r0 + 1);
-        t('мандарин, заставка: пока идёт игра — её таймер сброшен не реже раза в 30 с (сбросов ' + rs.length + ', первый через ' + (rs.length ? rs[0] - gs : '?') + ' мс, пауза до ' + (gaps.length ? Math.max(...gaps) : '?') + ' мс)',
-            rs.length >= 5 && rs[0] - gs <= 30000 && gaps.every(g => g <= 30000) && !Z.errs.length);
+        t('мандарин, заставка: пока идёт игра — её таймер сброшен с начала игры и не реже раза в 30 с (сбросов ' + rs.length + ', первый через ' + (rs.length ? rs[0] - gs : '?') + ' мс, пауза до ' + (gaps.length ? Math.max(...gaps) : '?') + ' мс)',
+            rs.length >= 5 && rs[0] === gs && gaps.every(g => g <= 30000) && !Z.errs.length);
     }
     {   // задание «Горячего мандарина»: заставку сняли ОК — этот ОК не «молодцы»; следующий, через 0,9 с, — да; экран закрыт другим — таймер
         // заставки не наш; закрыли экран — подписка на заставку снята
         const Z = mkQuiz({ bs_quiz_task: 'mand', bs_quiz_n: '10' }), G = openQuiz(Z, 2), B = G.B, S = () => B.state(), T = () => S().task || {}, sv = Z.sv;
         B.task(); Z.run(1100); B.enter(); Z.run(1100); B.enter(); B.move('left'); Z.run(1600); const k_ = T();
-        sv.worked = true; saverKey(Z); Z.run(150); B.enter(); const k0 = !!T().done;
+        sv.api.show(); Z.run(2000); sv.api.stopSlideshow(); Z.run(150); B.enter(); const k0 = !!T().done;   // ядро: заставку снимает keydown ОК, сам ОК — на keyup
         Z.run(900); B.enter(); const k1 = !!T().done;
         t('мандарин, заставка: ОК, что снял заставку над заданием, — не «молодцы, всем +200»; следующий ОК — да (' + [k_.st, k0, k1] + ')', k_.st === 'task' && k0 === false && k1 === true);
         G.scr.pause(); const rp = sv.resets.length; Z.run(120000); const rp2 = sv.resets.length;
@@ -412,5 +414,3 @@ module.exports = function (t) {
             allPre.length === 1 && poemPre && ta.kind === 'all' && allPre[0] === 'Дорогие гости! ' + ta.text && !Z.errs.length);
     }
 };
-/** Заставку сняли кнопкой пульта (ядро: на keydown stopSlideshow — событие stop подписчикам; ОК придёт следом, на keyup). */
-function saverKey(Z) { (Z.sv.l.stop || []).slice().forEach(f => f({})); Z.sv.worked = false; Z.sv.stops++; }
