@@ -7,8 +7,9 @@
 //   (c) пакеты владельца из test/tv-v8 (2.4.99 сегодня, дальше 2.4.100; служба v8) — видна всегда, с первого запуска после
 //       обновления модулей, без позднего появления;
 //   (d) публичный пакет 2.4.100 (служба v8) — видна;
-//   (e) Android-плагин (в том числе в чужой Lampa на ТВ), MSX, браузер и сайт (нет tizen.application) — не видна.
-// Не видна: нет вида «Викторина» в капсуле «Нового года», нет вкладки раздела sec_quiz (и когда он сохранён в «Моих
+//   (e) Android-плагин (в том числе в чужой Lampa на ТВ), MSX, браузер и сайт (нет tizen.application; сайт — и внутри
+//       чужого приложения Tizen: BS_SITE_VERSION), любое чужое приложение Tizen (packageId не 0SG81L944p) — не видна.
+// Разовый сбой вызова Tizen не прячет её до перезапуска (ревью 1, B5). Не видна: нет вида «Викторина» в капсуле «Нового года», нет вкладки раздела sec_quiz (и когда он сохранён в «Моих
 // сервисах»), ядро не открывает её первым экраном запуска («последнее место», ссылка ?component=bs_quiz) — уводим на
 // главную, без запросов викторины. Выключатель — localStorage bs_quiz_gate = 'show' | 'hide'.
 // node tests/quiz-gate.cjs — выход 0, если всё прошло; иначе 1. Из tests/run.cjs (как quiz-mand.cjs): require('./quiz-gate.cjs')(t).
@@ -82,9 +83,11 @@ const mkJq = (document) => {
 };
 
 /* ---- один запуск Lampa в «Стриме»: bsdevice.js + bsstream.js + bsstyle.js в своей песочнице (каждый вызов — новый запуск).
- * opt.tizen: версия пакета ('2.4.99'), 'throw' (getCurrentApplication бросает), 'getter' (сам tizen бросает при чтении),
- *            объект appInfo ({ version: null }); нет — браузер / MSX / Android без tizen.
- * opt.android — Android-плагин (BS_ANDROID); opt.ua — userAgent; opt.store — localStorage; opt.stack — история экранов ядра. ---- */
+ * opt.tizen: версия нашего пакета ('2.4.99'; packageId 0SG81L944p, как в config.xml), 'throw' (getCurrentApplication бросает
+ *            всегда), 'throw-once' (бросает только первый вызов, потом — наш пакет 2.4.99), 'getter' (сам tizen бросает при
+ *            чтении), объект appInfo ({ version: '3.0.0', packageId: 'XYZ' }); нет — браузер / MSX / Android без tizen.
+ * opt.android — Android-плагин (BS_ANDROID); opt.site — страница сайта sunic.stream/lampa (BS_SITE_VERSION, её ставит
+ * .github/msx/site/lampa/index.php); opt.ua — userAgent; opt.store — localStorage; opt.stack — история экранов ядра. ---- */
 function mk(opt) {
     opt = opt || {};
     const store = Object.assign({ bs_home_style: 'stream', bs_stream_topnav: 'false', bs_look_asked: '1', bs_svc_mig1: '1', bs_svc_mig2: '1' }, opt.store || {});
@@ -133,13 +136,14 @@ function mk(opt) {
         navigator: { userAgent: opt.ua || 'test' }, localStorage: ls, document, $, Navigator: { canmove: () => false, move() {} }, Lampa };
     ctx.window = ctx; ctx.appready = true; ctx.innerWidth = 1920; ctx.innerHeight = 1080;
     if (opt.android) ctx.BS_ANDROID = true;
+    if (opt.site) ctx.BS_SITE_VERSION = opt.site;
     const tz = opt.tizen;
     if (tz === 'getter') Object.defineProperty(ctx, 'tizen', { get() { calls.tizen++; throw new Error('tizen недоступен'); }, configurable: true });
     else if (tz !== undefined) {
         ctx.tizen = { application: { getCurrentApplication() {
             calls.tizen++;
-            if (tz === 'throw') throw new Error('нет приложения');
-            return { appInfo: typeof tz === 'object' ? tz : { version: tz, packageId: '0SG81L944p' } };
+            if (tz === 'throw' || (tz === 'throw-once' && calls.tizen === 1)) throw new Error('нет приложения');
+            return { appInfo: typeof tz === 'object' ? tz : { version: tz === 'throw-once' ? '2.4.99' : tz, packageId: '0SG81L944p' } };
         } } };
     }
     vm.createContext(ctx);
@@ -251,9 +255,11 @@ function run(t) {
         }
     }
 
-    /* ---- 3. сбои: постройка вкладок никогда не бросает, при сомнении — не видна ---- */
-    for (const [tz, label] of [['throw', 'getCurrentApplication бросает'], ['getter', 'сам tizen бросает при чтении'], [{ version: null }, 'версии нет'],
-        [{ version: 'abc' }, 'версия — мусор'], [{}, 'appInfo без version'], [{ version: { toString() { throw new Error('x'); } } }, 'версия бросает в toString']]) {
+    /* ---- 3. сбои: постройка вкладок никогда не бросает, при сомнении — не видна (пакет наш — 0SG81L944p: проверяется разбор версии) ---- */
+    const OUR = '0SG81L944p';
+    for (const [tz, label] of [['throw', 'getCurrentApplication бросает'], ['getter', 'сам tizen бросает при чтении'], [{ version: null, packageId: OUR }, 'версии нет'],
+        [{ version: 'abc', packageId: OUR }, 'версия — мусор'], [{ packageId: OUR }, 'appInfo без version'], [{}, 'пустой appInfo'],
+        [{ version: { toString() { throw new Error('x'); } }, packageId: OUR }, 'версия бросает в toString']]) {
         const r = seen({ tizen: tz }, label);
         t('сбой (' + label + '): вкладки строятся без исключений, «Викторины» нет' + why(r), r.hidden && !r.errs.length);
     }
@@ -335,6 +341,45 @@ function run(t) {
     {
         const r = screen({ tizen: 'throw' });
         t('сбой Tizen: первый экран «Викторина» — без исключений, на главную', r.reg && !r.real && !r.err && r.x.calls.replace.length === 1);
+    }
+
+    /* ---- 6. ревью 1 ---- */
+    // B3: сайт sunic.stream/lampa, открытый внутри чужого приложения Tizen (модуль TizenBrew, чужой .wgt Lampa с адресом
+    // сайта): версия — у того приложения, нашей службы там нет. Страницу сайта метит BS_SITE_VERSION (index.php), в .wgt её нет.
+    {
+        const r = seen({ tizen: { version: '2.5.0', packageId: 'xvvl3S1bvH' }, site: '2.4.100' }, 'сайт в TizenBrew 2.5.0');
+        t('ревью 1, B3: сайт sunic.stream/lampa в чужом приложении Tizen 2.5.0 (BS_SITE_VERSION): «Викторины» нет' + why(r), r.hidden && !r.errs.length);
+        // одна метка сайта, без проверки пакета (и с id нашего пакета) — тоже не видна
+        const r2 = seen({ tizen: { version: '3.0.0', packageId: OUR }, site: '2.4.100' }, 'метка сайта при версии 3.0.0');
+        t('ревью 1, B3: страница сайта (BS_SITE_VERSION) при версии приложения 3.0.0 — «Викторины» нет и без проверки пакета' + why(r2), r2.hidden && !r2.errs.length);
+        const s = screen({ tizen: { version: '3.0.0', packageId: OUR }, site: '2.4.100' });
+        t('ревью 1, B3: сайт, ядро открывает «Викторину» первым экраном (ссылка ?component=bs_quiz) — не игра, на главную', s.reg && !s.real && !s.err && s.x.calls.replace.length === 1);
+    }
+    // T2: решает версия только НАШЕГО пакета — 0SG81L944p (config.xml; тот же id у запасного svcId в bstg.js и у
+    // tools/tv_install.py): в другом приложении Tizen с версией ≥ 2.4.99 службы 0SG81L944p.LampaService нет
+    {
+        const r = seen({ tizen: { version: '3.0.0', packageId: 'XYZ' } }, 'чужое приложение Tizen 3.0.0');
+        t('ревью 1, T2: чужое приложение Tizen (packageId XYZ, версия 3.0.0) с нашими модулями без BS_ANDROID: «Викторины» нет' + why(r), r.hidden && !r.errs.length);
+        const r2 = seen({ tizen: { version: '2.4.100' } }, 'appInfo без packageId');
+        t('ревью 1, T2: appInfo без packageId (пакет не опознан) — «Викторины» нет' + why(r2), r2.hidden && !r2.errs.length);
+        const r3 = seen({ tizen: { version: '2.4.99', packageId: OUR, id: OUR + '.Lampa' } }, 'наш пакет 2.4.99');
+        t('ревью 1, T2: наш пакет 0SG81L944p 2.4.99 — «Викторина» есть' + why(r3), r3.shown);
+        const s = screen({ tizen: { version: '3.0.0', packageId: 'XYZ' } });
+        t('ревью 1, T2: чужое приложение Tizen, «Викторина» первым экраном — не игра, на главную', s.reg && !s.real && !s.err && s.x.calls.replace.length === 1);
+    }
+    // B5: разовый сбой первого вызова Tizen не прячет «Викторину» до перезапуска Lampa (и на ТВ владельца): сбой не запоминаем,
+    // следующая постройка вкладок спросит снова; удачное чтение — одно за запуск; постоянный сбой — не больше 3 попыток
+    {
+        const x = mk({ tizen: 'throw-once', store: { bs_svc_mine: '["netflix","ny","sec_quiz"]' } });
+        const a = home(x, 'ny', 'movie'), b = home(x, 'ny', 'tv');
+        for (let i = 0; i < 5; i++) { secQuiz(x).has(); secIds(x); }
+        t('ревью 1, B5: первый вызов Tizen бросил один раз — со следующей постройки вкладок «Викторина» есть (вид «Нового года», вкладка раздела), версию дальше не читаем (вызовов ' + x.calls.tizen + ')' + why({ label: 'вторая постройка', quizSub: b.keys.indexOf('sub:quiz') >= 0, quizTab: b.keys.indexOf('tab:sec_quiz') >= 0, quizSec: secIds(x).indexOf('sec_quiz') >= 0, has: secQuiz(x).has(), errs: [a.err, b.err].filter(Boolean).map(String), ny: b }),
+            !a.err && !b.err && b.keys.indexOf('sub:quiz') >= 0 && b.keys.indexOf('tab:sec_quiz') >= 0 && secQuiz(x).has() === true && secIds(x).indexOf('sec_quiz') >= 0 && x.calls.tizen === 2);
+        const y = mk({ tizen: 'throw', store: { bs_svc_mine: '["netflix","ny","sec_quiz"]' } });
+        let e = null;
+        try { for (let i = 0; i < 6; i++) { home(y, 'ny', 'movie'); secQuiz(y).has(); secIds(y); } } catch (er) { e = er; }
+        t('ревью 1, B5: Tizen бросает всегда — «Викторины» нет, без исключений, попыток за запуск не больше 3 (вызовов ' + y.calls.tizen + ')',
+            !e && y.calls.tizen >= 1 && y.calls.tizen <= 3 && secQuiz(y).has() === false && secIds(y).indexOf('sec_quiz') < 0);
     }
 }
 module.exports = run;
