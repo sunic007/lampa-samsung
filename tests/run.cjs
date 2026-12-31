@@ -10427,6 +10427,7 @@ async function serviceTests() {
                             // каталог собран заново) — не теряем молча: ждёт (до 10, без повторов, в счёт 10 песен в минуту), каталог заново сразу (не чаще
                             // раза в минуту); пришёл — песни, что теперь есть, в очередь с обычным сообщением, остальные — забываем
                             const KS = V.kar.st(), X0 = z.ctx.XMLHttpRequest, N0 = z.ctx.Lampa.Noty, SC0 = KS.screen, G0 = KS.g, opened = [], noties = [], held = [];
+                            let mode = 'hold';                                       // hold — ответ держим; now — сразу свежий; fail — 503
                             const OLDG = { b: '2026-12-30', s: [['aaaaaaaaaaa', 'Раз', 'А', 100]], c: { ru: [0] } };
                             const NEWG = { b: '2026-12-31', s: [['aaaaaaaaaaa', 'Раз', 'А', 100], ['ccccccccccc', 'Три', 'В', 120]], c: { ru: [0, 1] } };
                             z.ctx.XMLHttpRequest = function () {                  // karaoke.json — ответ держим, пока проверка не отпустит; прочее — 404
@@ -10434,7 +10435,10 @@ async function serviceTests() {
                                 x.open = (m, u) => { x.u = u; if (/karaoke\.json$/.test(u)) opened.push(u); };
                                 x.send = () => {
                                     if (!/karaoke\.json$/.test(x.u)) { x.readyState = 4; x.status = 404; x.responseText = ''; return x.onreadystatechange(); }
-                                    held.push(() => { x.readyState = 4; x.status = 200; x.responseText = JSON.stringify(NEWG); x.onreadystatechange(); });
+                                    if (mode === 'fail') { x.readyState = 4; x.status = 503; x.responseText = ''; return x.onreadystatechange(); }
+                                    const go = () => { x.readyState = 4; x.status = 200; x.responseText = JSON.stringify(NEWG); x.onreadystatechange(); };
+                                    if (mode === 'now') return go();
+                                    held.push(go);
                                 };
                             };
                             z.ctx.Lampa.Noty = { show: x => noties.push(String(x)) };
@@ -10462,9 +10466,38 @@ async function serviceTests() {
                             KS.gs = null; KS.gp = [];
                             for (let i = 0; i < 10; i++) msg('wait' + String(i).padStart(7, '0'), '');
                             const known = msg('aaaaaaaaaaa', 'Даша'), why7 = KS.gs && KS.gs.why;
-                            t('караоке гости (повторное ревью new-2): ждут не больше 10 песен, и они — в счёт 10 песен в минуту (11-я, даже из каталога, — позже)',
-                                many.every(x => x === false) && p6 === 10 && why6 === 'full' && known === false && why7 === 'rate' && JSON.parse(z.store.bs_kar_q).join() === 'ccccccccccc');
-                            z.ctx.XMLHttpRequest = X0; z.ctx.Lampa.Noty = N0; KS.screen = SC0; KS.g = G0; KS.gs = null; KS.gp = []; KS.rfAt = 0; KS.rfT = 0; KS.load = false; KS.wait = []; KS.d = null;
+                            t('караоке гости (повторное ревью new-2, r4-2): ждут не больше 10 песен — 11-я забыта молча (опрос службы не встаёт: why пусто); ждущие — в счёт 10 песен в минуту',
+                                many.every(x => x === false) && p6 === 10 && why6 === '' && known === false && why7 === 'rate' && JSON.parse(z.store.bs_kar_q).join() === 'ccccccccccc');
+                            // (r4-1) каталог по просьбе гостя пришёл тот же, что у ТВ (сборка и число песен), — не записываем и не разбираем заново, K.d
+                            // тот же; следующий — не раньше чем через 10 мин; каталог из памяти ТВ ради песни гостя целиком не читаем
+                            const LSO = z.ctx.localStorage, get0 = LSO.getItem; let reads = 0;
+                            LSO.getItem = function (k) { if (k === 'bs_kar_data') reads++; return get0.apply(this, arguments); };
+                            KS.load = false; KS.gp = []; KS.gs = null; KS.rfAt = 0; KS.rfT = 0; KS.rfNo = 0; KS.gpFail = 0; opened.length = 0;
+                            KS.d = { t: Date.now(), d: V.kar.prep(NEWG) }; const D8 = KS.d; z.store.bs_kar_data = 'SENTINEL'; z.store.bs_kar_q = '[]'; mode = 'now';
+                            const g8 = msg('xxxxxxxxxxx', 'Ира'), o8 = opened.length, no8 = (KS.rfNo || 0) - Date.now();
+                            const g9 = msg('wwwwwwwwwww', 'Ира'), o9 = opened.length, t9 = !!KS.rfT, p9 = (KS.gp || []).length;
+                            LSO.getItem = get0;
+                            t('караоке гости (r4-1): каталог по просьбе гостя пришёл тот же — не записан и не разобран заново, K.d тот же, каталог из памяти ТВ не читали; следующий — через 10 мин (по таймеру)',
+                                g8 === false && o8 === 1 && KS.d === D8 && z.store.bs_kar_data === 'SENTINEL' && reads === 0 && no8 > 590000 && no8 <= 600000 &&
+                                g9 === false && o9 === 1 && t9 && p9 === 1 && JSON.parse(z.store.bs_kar_q).length === 0);
+                            z.flush1();                                              // 10 мин прошли (таймер) — снова тот же: забыта, таймеров нет
+                            t('караоке гости (r4-1): через 10 мин — один запрос, тот же каталог: песня забыта, таймер не встаёт снова',
+                                opened.length === 2 && (KS.gp || []).length === 0 && !KS.rfT && KS.d === D8);
+                            // (r4-3) каталог не пришёл — песня ждёт ещё одну попытку через минуту; не пришёл и тогда — забыта, таймеров нет
+                            KS.load = false; KS.gp = []; KS.gs = null; KS.rfAt = 0; KS.rfT = 0; KS.rfNo = 0; KS.gpFail = 0; opened.length = 0; mode = 'fail';
+                            KS.d = { t: Date.now(), d: V.kar.prep(OLDG) }; z.store.bs_kar_q = '[]';
+                            const g10 = msg('vvvvvvvvvvv', 'Лёша'), o10 = opened.length, p10 = (KS.gp || []).length, t10 = !!KS.rfT;
+                            z.flush1();
+                            const o11 = opened.length, p11 = (KS.gp || []).length, t11 = !!KS.rfT;
+                            z.flush1();
+                            t('караоке гости (r4-3): каталог не пришёл — песня ждёт ещё одну попытку через минуту (таймер); не пришёл и тогда — забыта, таймеров и запросов больше нет',
+                                g10 === false && o10 === 4 && p10 === 1 && t10 && o11 === 8 && p11 === 0 && !t11 && opened.length === 8);
+                            KS.gs = null; KS.rfAt = 0; KS.rfT = 0; KS.gpFail = 0; opened.length = 0;   // первая попытка — сразу (минута с прошлой прошла)
+                            const g12 = msg('ccccccccccc', 'Лёша'), p12 = (KS.gp || []).length;
+                            mode = 'now'; z.flush1();
+                            t('караоке гости (r4-3): первая попытка не удалась, вторая принесла каталог с песней — она в очереди',
+                                g12 === false && p12 === 1 && opened.length === 5 && JSON.parse(z.store.bs_kar_q).join() === 'ccccccccccc' && (KS.gp || []).length === 0 && !KS.rfT);
+                            z.ctx.XMLHttpRequest = X0; z.ctx.Lampa.Noty = N0; KS.screen = SC0; KS.g = G0; KS.gs = null; KS.gp = []; KS.rfAt = 0; KS.rfT = 0; KS.rfNo = 0; KS.gpFail = 0; KS.load = false; KS.wait = []; KS.d = null;
                             z.store.bs_kar_q = '[]'; z.store.bs_kar_who = '{}'; delete z.store.bs_kar_data; delete z.store.bs_kar_v;
                         }
                         {   // ревью 2026-12-31 (races-1): после перезапуска песню с YouTube убрали из очереди и снова добавили из «С YouTube» —

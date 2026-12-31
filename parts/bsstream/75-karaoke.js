@@ -38,14 +38,19 @@
         karFetch(c, false);
     }
     /** Свежий каталог по адресам по очереди. c — каталог из памяти ТВ (свежий не пришёл — остаётся он, снова — через 10 мин);
-     *  quiet — по просьбе гостя (karRefresh): каталог в памяти страницы и так свежий — не пришёл, его не трогаем. */
+     *  quiet — по просьбе гостя (karRefresh): каталог в памяти страницы и так свежий — не пришёл, его не трогаем; пришёл тот же
+     *  (сборка и число песен) — не записываем и не разбираем заново, а гостям каталог заново — не раньше чем через 10 мин (повторное
+     *  ревью r4-1: телефон берёт каталог с jsDelivr, ТВ — с GitHub; у телефона старее — его песни у ТВ не найдутся никогда). */
     function karFetch(c, quiet) {
         var K = kar(), urls = karUrls(), fin, go;
         if (K.load) return;
         K.load = true;
         fin = function (d) {
-            var l = K.wait, i; K.wait = []; K.load = false;
-            if (d) {
+            var l = K.wait, i, same = !!d && quiet && !!(K.d && K.d.d) && typeof d.b === 'string' && d.b.slice(0, 20) === K.d.d.b && d.s.length === K.d.d.n;
+            K.wait = []; K.load = false;
+            if (same) K.rfNo = Date.now() + KAR_RETRY;
+            else if (d) {
+                if (quiet && !c) c = karCached();                 // прежний каталог читаем, только когда записываем свежий
                 if (karStore(d, c)) lsSet(KAR_VER_KEY, KAR_VER);   // метка: свежий в памяти ТВ — разовое обновление сделано
                 else karDel(KAR_VER_KEY);                          // не поместился: прежний остался вчерашним — при запуске сразу он, свежий — в фоне
                 K.d = { t: Date.now(), d: karPrep(d) };
@@ -53,7 +58,7 @@
                 if (K.d) K.d.t = Date.now() - NY_TTL + KAR_RETRY; else K.d = { t: Date.now() - NY_TTL + KAR_RETRY, d: karPrep(c.d) };
             }
             for (i = 0; i < l.length; i++) { try { l[i](K.d ? K.d.d : null); } catch (e) { log('караоке', e && e.message); } }
-            if (d && K.screen && K.screen.swap) { try { K.screen.swap(K.d.d); } catch (e) { log('караоке', e && e.message); } }
+            if (d && !same && K.screen && K.screen.swap) { try { K.screen.swap(K.d.d); } catch (e) { log('караоке', e && e.message); } }
             karGuestPend(!!d);
         };
         go = function (i) {
@@ -74,17 +79,17 @@
         };
         go(0);
     }
-    /** Каталог заново по просьбе гостя (его песни у ТВ нет): сразу, но не чаще раза в минуту — тогда по таймеру; каталог уже в
-     *  пути — его и дождёмся (fin разберёт ждущие песни). */
+    /** Каталог заново по просьбе гостя (его песни у ТВ нет): сразу, но не чаще раза в минуту (и не раньше K.rfNo) — тогда по
+     *  таймеру; каталог уже в пути — его и дождёмся (fin разберёт ждущие песни). Таймер — только пока кто-то ждёт. */
     function karRefresh() {
-        var K = kar(), w = (K.rfAt || 0) + KAR_RF_MS - Date.now();
+        var K = kar(), w = Math.max((K.rfAt || 0) + KAR_RF_MS, K.rfNo || 0) - Date.now();
         if (K.load) return;
         if (w > 0) {
-            if (!K.rfT) K.rfT = setTimeout(function () { K.rfT = 0; if (K.gp && K.gp.length && !K.load) { K.rfAt = Date.now(); karFetch(karCached(), true); } }, w);
+            if (!K.rfT) K.rfT = setTimeout(function () { K.rfT = 0; if (K.gp && K.gp.length && !K.load) { K.rfAt = Date.now(); karFetch(null, true); } }, w);
             return;
         }
         K.rfAt = Date.now();
-        karFetch(karCached(), true);
+        karFetch(null, true);
     }
     function karDel(k) { try { window.localStorage.removeItem(k); } catch (e) {} }
     /** Каталог в localStorage; true — записан. Не поместился (≈0,7 МБ в UTF-16; ревью каталога tv-4, повторное logic-2) — прежний
@@ -553,7 +558,7 @@
         p = K.gp || (K.gp = []);
         if (!has) {                                            // песни у ТВ нет (повторное ревью new-2): ждёт свежего каталога, без повторов, до 10
             for (i = 0; i < p.length; i++) if (p[i].id === m.id) return false;
-            if (p.length >= KAR_PEND) { gs.why = 'full'; return false; }
+            if (p.length >= KAR_PEND) return false;            // ждут уже 10 — забываем молча (r4-2: с why опрос службы встал бы и на чужих песнях)
         }
         gs.rate = (gs.rate || []).filter(function (t) { return now - t < 60000; });
         if (gs.rate.length >= 10) { gs.why = 'rate'; return false; }
@@ -572,11 +577,13 @@
         karGs().dirty = true;
         return true;
     }
-    /** Свежий каталог пришёл (ok) или нет: ждавшие песни гостей, которые теперь есть, — в очередь; остальные забываем. */
+    /** Свежий каталог пришёл (ok) или нет: ждавшие песни гостей, которые теперь есть, — в очередь; остальные забываем. Не пришёл
+     *  в первый раз — ждут ещё одну попытку через минуту (r4-3), во второй — забываем: вечно не ждёт никто. */
     function karGuestPend(ok) {
         var K = kar(), p = K.gp || [], i, n = 0;
-        if (!p.length) return;
-        K.gp = [];
+        if (!p.length) { K.gpFail = 0; return; }
+        if (!ok && !K.gpFail) { K.gpFail = 1; K.rfAt = Date.now(); karRefresh(); return; }
+        K.gp = []; K.gpFail = 0;
         for (i = 0; ok && i < p.length; i++) if (karGuestPut(p[i].id, p[i].n)) n++;
         if (n) karGuestDone();
     }
