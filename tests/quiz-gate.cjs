@@ -7,8 +7,10 @@
 //   (c) пакеты владельца из test/tv-v8 (2.4.99 сегодня, дальше 2.4.100; служба v8) — видна всегда, с первого запуска после
 //       обновления модулей, без позднего появления;
 //   (d) публичный пакет 2.4.100 (служба v8) — видна;
+//   (b)–(d) и тогда, когда TV Installer поставил наш пакет под другим id (отказ ТВ [118, -22]: id приложения <новый>.Lampa,
+//       служба <новый>.LampaService — ревью 2, R1-1);
 //   (e) Android-плагин (в том числе в чужой Lampa на ТВ), MSX, браузер и сайт (нет tizen.application; сайт — и внутри
-//       чужого приложения Tizen: BS_SITE_VERSION), любое чужое приложение Tizen (packageId не 0SG81L944p) — не видна.
+//       чужого приложения Tizen: BS_SITE_VERSION), любое чужое приложение Tizen (id приложения не <packageId>.Lampa) — не видна.
 // Разовый сбой вызова Tizen не прячет её до перезапуска (ревью 1, B5). Не видна: нет вида «Викторина» в капсуле «Нового года», нет вкладки раздела sec_quiz (и когда он сохранён в «Моих
 // сервисах»), ядро не открывает её первым экраном запуска («последнее место», ссылка ?component=bs_quiz) — уводим на
 // главную, без запросов викторины. Выключатель — localStorage bs_quiz_gate = 'show' | 'hide'.
@@ -83,9 +85,10 @@ const mkJq = (document) => {
 };
 
 /* ---- один запуск Lampa в «Стриме»: bsdevice.js + bsstream.js + bsstyle.js в своей песочнице (каждый вызов — новый запуск).
- * opt.tizen: версия нашего пакета ('2.4.99'; packageId 0SG81L944p, как в config.xml), 'throw' (getCurrentApplication бросает
- *            всегда), 'throw-once' (бросает только первый вызов, потом — наш пакет 2.4.99), 'getter' (сам tizen бросает при
- *            чтении), объект appInfo ({ version: '3.0.0', packageId: 'XYZ' }); нет — браузер / MSX / Android без tizen.
+ * opt.tizen: версия нашего пакета ('2.4.99'; packageId 0SG81L944p и id 0SG81L944p.Lampa, как в config.xml), 'throw'
+ *            (getCurrentApplication бросает всегда), 'throw-once' (бросает только первый вызов, потом — наш пакет 2.4.99),
+ *            'getter' (сам tizen бросает при чтении), объект appInfo ({ version: '3.0.0', packageId: 'XYZ', id: 'XYZ.Other' });
+ *            нет — браузер / MSX / Android без tizen.
  * opt.android — Android-плагин (BS_ANDROID); opt.site — страница сайта sunic.stream/lampa (BS_SITE_VERSION, её ставит
  * .github/msx/site/lampa/index.php); opt.ua — userAgent; opt.store — localStorage; opt.stack — история экранов ядра. ---- */
 function mk(opt) {
@@ -143,7 +146,7 @@ function mk(opt) {
         ctx.tizen = { application: { getCurrentApplication() {
             calls.tizen++;
             if (tz === 'throw' || (tz === 'throw-once' && calls.tizen === 1)) throw new Error('нет приложения');
-            return { appInfo: typeof tz === 'object' ? tz : { version: tz === 'throw-once' ? '2.4.99' : tz, packageId: '0SG81L944p' } };
+            return { appInfo: typeof tz === 'object' ? tz : { version: tz === 'throw-once' ? '2.4.99' : tz, packageId: '0SG81L944p', id: '0SG81L944p.Lampa' } };
         } } };
     }
     vm.createContext(ctx);
@@ -255,11 +258,11 @@ function run(t) {
         }
     }
 
-    /* ---- 3. сбои: постройка вкладок никогда не бросает, при сомнении — не видна (пакет наш — 0SG81L944p: проверяется разбор версии) ---- */
-    const OUR = '0SG81L944p';
-    for (const [tz, label] of [['throw', 'getCurrentApplication бросает'], ['getter', 'сам tizen бросает при чтении'], [{ version: null, packageId: OUR }, 'версии нет'],
-        [{ version: 'abc', packageId: OUR }, 'версия — мусор'], [{ packageId: OUR }, 'appInfo без version'], [{}, 'пустой appInfo'],
-        [{ version: { toString() { throw new Error('x'); } }, packageId: OUR }, 'версия бросает в toString']]) {
+    /* ---- 3. сбои: постройка вкладок никогда не бросает, при сомнении — не видна (пакет наш — 0SG81L944p.Lampa: проверяется разбор версии) ---- */
+    const OUR = '0SG81L944p', OURID = OUR + '.Lampa';
+    for (const [tz, label] of [['throw', 'getCurrentApplication бросает'], ['getter', 'сам tizen бросает при чтении'], [{ version: null, packageId: OUR, id: OURID }, 'версии нет'],
+        [{ version: 'abc', packageId: OUR, id: OURID }, 'версия — мусор'], [{ packageId: OUR, id: OURID }, 'appInfo без version'], [{}, 'пустой appInfo'],
+        [{ version: { toString() { throw new Error('x'); } }, packageId: OUR, id: OURID }, 'версия бросает в toString']]) {
         const r = seen({ tizen: tz }, label);
         t('сбой (' + label + '): вкладки строятся без исключений, «Викторины» нет' + why(r), r.hidden && !r.errs.length);
     }
@@ -350,19 +353,20 @@ function run(t) {
         const r = seen({ tizen: { version: '2.5.0', packageId: 'xvvl3S1bvH' }, site: '2.4.100' }, 'сайт в TizenBrew 2.5.0');
         t('ревью 1, B3: сайт sunic.stream/lampa в чужом приложении Tizen 2.5.0 (BS_SITE_VERSION): «Викторины» нет' + why(r), r.hidden && !r.errs.length);
         // одна метка сайта, без проверки пакета (и с id нашего пакета) — тоже не видна
-        const r2 = seen({ tizen: { version: '3.0.0', packageId: OUR }, site: '2.4.100' }, 'метка сайта при версии 3.0.0');
+        const r2 = seen({ tizen: { version: '3.0.0', packageId: OUR, id: OURID }, site: '2.4.100' }, 'метка сайта при версии 3.0.0');
         t('ревью 1, B3: страница сайта (BS_SITE_VERSION) при версии приложения 3.0.0 — «Викторины» нет и без проверки пакета' + why(r2), r2.hidden && !r2.errs.length);
-        const s = screen({ tizen: { version: '3.0.0', packageId: OUR }, site: '2.4.100' });
+        const s = screen({ tizen: { version: '3.0.0', packageId: OUR, id: OURID }, site: '2.4.100' });
         t('ревью 1, B3: сайт, ядро открывает «Викторину» первым экраном (ссылка ?component=bs_quiz) — не игра, на главную', s.reg && !s.real && !s.err && s.x.calls.replace.length === 1);
     }
-    // T2: решает версия только НАШЕГО пакета — 0SG81L944p (config.xml; тот же id у запасного svcId в bstg.js; пакеты владельца
-    // собраны с тем же config.xml): в другом приложении Tizen с версией ≥ 2.4.99 службы 0SG81L944p.LampaService нет
+    // T2: решает версия только НАШЕГО пакета — id приложения <packageId>.Lampa (config.xml: 0SG81L944p.Lampa; пакеты владельца
+    // собраны с тем же config.xml; под другим id от TV Installer — группа 7): в чужом приложении Tizen с версией ≥ 2.4.99
+    // нашей службы <packageId>.LampaService нет
     {
         const r = seen({ tizen: { version: '3.0.0', packageId: 'XYZ' } }, 'чужое приложение Tizen 3.0.0');
         t('ревью 1, T2: чужое приложение Tizen (packageId XYZ, версия 3.0.0) с нашими модулями без BS_ANDROID: «Викторины» нет' + why(r), r.hidden && !r.errs.length);
         const r2 = seen({ tizen: { version: '2.4.100' } }, 'appInfo без packageId');
         t('ревью 1, T2: appInfo без packageId (пакет не опознан) — «Викторины» нет' + why(r2), r2.hidden && !r2.errs.length);
-        const r3 = seen({ tizen: { version: '2.4.99', packageId: OUR, id: OUR + '.Lampa' } }, 'наш пакет 2.4.99');
+        const r3 = seen({ tizen: { version: '2.4.99', packageId: OUR, id: OURID } }, 'наш пакет 2.4.99');
         t('ревью 1, T2: наш пакет 0SG81L944p 2.4.99 — «Викторина» есть' + why(r3), r3.shown);
         const s = screen({ tizen: { version: '3.0.0', packageId: 'XYZ' } });
         t('ревью 1, T2: чужое приложение Tizen, «Викторина» первым экраном — не игра, на главную', s.reg && !s.real && !s.err && s.x.calls.replace.length === 1);
@@ -380,6 +384,35 @@ function run(t) {
         try { for (let i = 0; i < 6; i++) { home(y, 'ny', 'movie'); secQuiz(y).has(); secIds(y); } } catch (er) { e = er; }
         t('ревью 1, B5: Tizen бросает всегда — «Викторины» нет, без исключений, попыток за запуск не больше 5 (вызовов ' + y.calls.tizen + ')',
             !e && y.calls.tizen >= 2 && y.calls.tizen <= 5 && secQuiz(y).has() === false && secIds(y).indexOf('sec_quiz') < 0);
+    }
+
+    /* ---- 7. ревью 2 ---- */
+    // R1-1: TV Installer (с 2.3.14: sdb/WidgetInstaller.kt retryWithNewId, signing/PackageIdRenamer.kt) при отказе ТВ [118, -22]
+    // и без приложения с прежним id ставит наш пакет под случайным id из 10 знаков: 0SG81L944p заменён в config.xml везде —
+    // id приложения <новый>.Lampa, пакет <новый>, служба <новый>.LampaService (её id bstg.js svcId и service.js берут из appInfo).
+    // Служба там есть и запущена — телефоны входят, «Викторина» должна быть. Наш пакет — id приложения = packageId + '.Lampa'.
+    {
+        const REN = 'AbCdEfGh12';
+        for (const v of ['2.4.99', '2.4.100']) {
+            const ai = { packageId: REN, id: REN + '.Lampa', version: v };
+            const r = seen({ tizen: ai }, 'наш пакет ' + v + ' под другим id');
+            t('ревью 2, R1-1: наш пакет ' + v + ' под другим id (TV Installer после [118, -22]) — «Викторина» есть: вид в «Новом годе», раздел, сохранённая вкладка' + why(r), r.shown && !r.errs.length);
+            t('ревью 2, R1-1: наш пакет ' + v + ' под другим id — «Викторина» уже в первой постройке вкладок, последней в капсуле «Нового года»' + why(r), subs(r.ny.keys) === NY_SUBS + ',sub:quiz');
+            const s = screen({ tizen: ai });
+            t('ревью 2, R1-1: наш пакет ' + v + ' под другим id — «Викторина» первым экраном (восстановили после перезапуска) — настоящая игра', s.reg && s.real && !s.err);
+        }
+        const old = seen({ tizen: { packageId: REN, id: REN + '.Lampa', version: '2.4.98' } }, 'пакет 2.4.98 под другим id');
+        t('ревью 2, R1-1: пакет 2.4.98 под другим id (служба без игры) — «Викторины» нет' + why(old), old.hidden && !old.errs.length);
+        const other = seen({ tizen: { packageId: 'XYZ', id: 'XYZ.Other', version: '3.0.0' } }, 'чужое приложение XYZ.Other 3.0.0');
+        t('ревью 2, R1-1: чужое приложение Tizen (XYZ.Other, версия 3.0.0) — «Викторины» нет' + why(other), other.hidden && !other.errs.length);
+        const so = screen({ tizen: { packageId: 'XYZ', id: 'XYZ.Other', version: '3.0.0' } });
+        t('ревью 2, R1-1: чужое приложение Tizen (XYZ.Other), «Викторина» первым экраном — не игра, на главную', so.reg && !so.real && !so.err && so.x.calls.replace.length === 1);
+        const mix = seen({ tizen: { packageId: REN, id: 'Other12345.Lampa', version: '2.4.100' } }, 'id приложения из другого пакета');
+        t('ревью 2, R1-1: id приложения не из этого пакета (Other12345.Lampa при packageId AbCdEfGh12) — «Викторины» нет' + why(mix), mix.hidden && !mix.errs.length);
+        const empty = seen({ tizen: { packageId: '', id: '.Lampa', version: '2.4.100' } }, 'пустой packageId');
+        t('ревью 2, R1-1: пустой packageId (id «.Lampa») — «Викторины» нет' + why(empty), empty.hidden && !empty.errs.length);
+        const noId = seen({ tizen: { packageId: OUR, version: '2.4.100' } }, 'наш packageId без id приложения');
+        t('ревью 2, R1-1: appInfo без id приложения (пакет не опознан) — «Викторины» нет' + why(noId), noId.hidden && !noId.errs.length);
     }
 }
 module.exports = run;
