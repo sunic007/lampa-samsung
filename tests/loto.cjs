@@ -384,6 +384,117 @@ function run(t) {
                 ready && a.ph === 'play' && a.over && f.ph === 'final' && g.ph === 'final' && g.pl.some(p => p.loto && p.s >= 4));
         } finally { c.done(); }
     }
+    /* ---- 12. ревью 1, P3: «Квартира», надписи, куранты, пауза и выход ---- */
+    {
+        t('лото (ревью 1, L7): имена — «А», «А и Б», «А, Б и В»', L.and(['А']) === 'А' && L.and(['А', 'Б']) === 'А и Б' && L.and(['А', 'Б', 'В']) === 'А, Б и В');
+        const kv = n => L.kv(['Мама', 'Папа', 'Бабушка', 'Дедушка', 'Сын', 'Дочь'].slice(0, n).map((x, i) => ({ n: x, w: [10 + i] })));
+        t('лото (ревью 1, L5/L7): «Квартира!» — две строки одной карточки, трое по именам, больше — двое и «ещё у …» (столбец слева — до 6 строк) (' + [1, 3, 4, 6].map(kv).join(' | ') + ')',
+            L.kv([{ n: 'Мама', w: [47] }]) === 'Квартира! Мама ждёт 47' && L.kv([{ n: 'Мама', w: [47, 12] }]) === 'Квартира! Мама ждёт 47 и 12' &&
+            kv(3) === 'Квартира! Мама ждёт 10, Папа ждёт 11, Бабушка ждёт 12' && kv(4) === 'Квартира! Мама ждёт 10, Папа ждёт 11 — и ещё у двоих' &&
+            kv(5) === 'Квартира! Мама ждёт 10, Папа ждёт 11 — и ещё у троих' && kv(6) === 'Квартира! Мама ждёт 10, Папа ждёт 11 — и ещё у четверых');
+    }
+    // партия на ТВ: 2 карточки, «Обычная», куранты выключены; one(n) — бочонок n (загадку — сразу открыть), draws(l) — по очереди
+    const party = o => {
+        o = o || {};
+        const r = screen(DEV.tv), s = r.c.bs;
+        s.fast(o.nickMs || 0); s.chimes(() => false); s.cfg({ n: 2, mode: 'normal' }); s.unguard(); s.key('ok');
+        r.s = s;
+        r.one = n => { s.stack([n]); s.unguard(); s.key('ok'); if (s.state().riddle) { s.unguard(); s.key('ok'); } return s.state(); };
+        r.draws = l => { let st = null; l.forEach(n => { st = r.one(n); }); return st || s.state(); };
+        return r;
+    };
+    const waits = (msg, who) => (((msg.split(who + ' ждёт ')[1] || '').split(/,|—/)[0]).match(/\d+/g) || []).map(Number);
+    {
+        const r = party(), C = r.s.state().pl[0].card;
+        const a = r.draws(C[0].slice(0, 4)), b = r.draws(C[1].slice(0, 4));
+        t('лото (ревью 1, L5): у карточки ждут две строки — «Квартира» и второй, когда она появилась позже первой (' + a.msg + ' → ' + b.msg + ')',
+            waits(a.msg, 'Мама').indexOf(C[0][4]) >= 0 && waits(b.msg, 'Мама').indexOf(C[1][4]) >= 0 && b.pl[0].wait.length === 2);
+    }
+    {
+        // ▲ во время загадки открывает число молча («Ещё рано!» на экране): «Квартира» этого бочонка — на следующем, не пропадает
+        let res = null;
+        for (let k = 0; k < 8 && !res; k++) {
+            const r = party({ nickMs: 3000 }), row = r.s.state().pl[0].card.find(rw => rw.some(n => L.nick(n)));
+            if (!row) continue;
+            const nk = row.find(n => L.nick(n)), rest = row.filter(n => n !== nk);
+            r.draws(rest.slice(0, 3));
+            r.s.stack([nk]); r.s.unguard(); r.s.key('ok');
+            const q = r.s.state();
+            r.s.key('up');
+            const a = r.s.state(), nx = a.left.filter(n => n !== rest[3] && !L.nick(n))[0];
+            if (q.riddle !== nk || !/Ещё рано/.test(a.msg)) continue;   // Папа закрыл строку теми же числами — другой случай
+            res = { a: a.msg, b: r.one(nx).msg, want: rest[3] };
+        }
+        t('лото (ревью 1, L5): «Квартира», открытая молча (▲ по загадке), — на следующем бочонке (' + JSON.stringify(res) + ')', !!res && waits(res.b, 'Мама').indexOf(res.want) >= 0);
+    }
+    {
+        const r = party(), M0 = r.s.state().pl[0].card[0];
+        r.draws(M0);
+        r.s.key('up');
+        const won = r.s.state();
+        r.one(won.left.filter(n => !L.nick(n))[0]);
+        r.s.key('up');
+        const m = r.s.state().msg, rules = (r.html.querySelector('.bs-lt__rules') || { textContent: '' }).textContent;
+        t('лото (ревью 1, L6): после «Строки» ▲ — «Строка уже разыграна — теперь до «Лото!»», не «Ничего не закрыто»; в правилах — «Первая закрытая строка в игре» (' + won.msg + ' → ' + m + ')',
+            /^Строка! Мама/.test(won.msg) && /^Строка уже разыграна — теперь до «Лото!»/.test(m) && /Первая закрытая строка в игре — «Строка!»/.test(rules));
+    }
+    {
+        const r = party();
+        r.s.chimes(() => true); r.s.unguard(); r.s.key('ok');
+        const st = r.s.state(), hint = r.html.querySelector('.bs-lt__hint').textContent, keg = r.html.querySelector('.bs-lt__keg').textContent;
+        t('лото (ревью 1, L7): куранты — подсказка «Куранты!…», не «ОК — тянуть бочонок»; в бочонке не число «12» (' + [st.ph, hint, keg].join(' | ') + ')',
+            st.ph === 'chimes' && /^Куранты!/.test(hint) && !/тянуть бочонок|Крикнули/.test(hint) && !/\d/.test(keg));
+    }
+    {
+        // ядро убирает закрытый экран через 200 мс после старта предыдущего; за это время открыли «Лото» снова
+        const y = mk(DEV.tv), Ctor = y.calls.comp.bs_loto, z = () => y.M._state.qz || {};
+        const o1 = { url: '', title: 'Лото', component: 'bs_loto', page: 1 }, o2 = Object.assign({}, o1);
+        const A = new Ctor(o1); A.create(); y.stack.push(o1); A.start();
+        const B = new Ctor(o2); B.create(); y.stack.push(o2); B.start();
+        const before = { paused: z().paused, mine: z().screen === B };
+        A.destroy();
+        const after = { paused: z().paused, mine: z().screen === B };
+        B.destroy();
+        t('лото (ревью 1, L3): старый экран, убранный ядром позже, не глушит новый — пауза звука и владелец остаются нового; свой выход — пауза, владельца нет (' + JSON.stringify([before, after, z().paused, z().screen === null]) + ')',
+            before.paused === false && before.mine && after.paused === false && after.mine && z().paused === true && z().screen === null);
+    }
+    {
+        const c = clock();
+        try {
+            const r = screen(DEV.tv), s = r.c.bs;
+            const ready = toLoto(r, c);
+            c.go(1000); s.key('up');                              // «Лото!» по крику — итоги через 2,6 с
+            r.c.pause(); r.y.flush();                             // поверх открыли другой экран (бот «продолжить», ссылка)
+            const a = s.state();
+            r.c.start(); r.y.flush();                             // вернулись
+            const b = s.state();
+            t('лото (ревью 1, L4): партия кончилась, экран закрыли другим — итоги (мелодия, «Игра окончена!») за чужим экраном не идут; вернулись — итоги (' + [a.ph, b.ph].join(' → ') + ')',
+                ready && a.ph === 'play' && a.over && b.ph === 'final');
+        } finally { c.done(); }
+    }
+    {
+        let res = null;
+        for (let k = 0; k < 8 && !res; k++) {
+            const r = party({ nickMs: 3000 }), nk = r.s.state().left.filter(n => L.nick(n))[0];
+            if (!nk) continue;
+            r.s.stack([nk]); r.s.unguard(); r.s.key('ok');
+            const a = r.s.state();
+            r.c.pause();
+            res = { nk, a: a.msg, ar: a.riddle, b: r.s.state().msg, br: r.s.state().riddle, keg: r.html.querySelector('.bs-lt__keg').textContent };
+        }
+        t('лото (ревью 1, L4): загадка на экране, экран закрыли — число открыто, надпись обычная («прозвище — число!»), не «Загадка!» (' + JSON.stringify(res) + ')',
+            !!res && res.ar === res.nk && /Загадка/.test(res.a) && res.br === 0 && !/Загадка/.test(res.b) && res.keg === String(res.nk) && (res.b.indexOf(L.nick(res.nk) + ' — ' + res.nk) === 0 || /^Квартира/.test(res.b)));
+    }
+    {
+        const r = screen(DEV.tv), st = r.y.document.getElementById('bs-lt-css'), css = st ? st.textContent : '';
+        const rowRule = (/\.bs-lt__row\{[^}]*\}/.exec(css) || [''])[0];
+        t('лото (ревью 1, L10): полоса цвета — только у строк игроков; у «Карточек» и «Игры» прозрачной полосы нет (кольцо фокуса — от края строки)',
+            !!rowRule && !/border-left/.test(rowRule) && /\.bs-lt__row--p\{border-left:\.5em solid transparent/.test(css));
+        t('лото (ревью 1, L7): надпись слева — до 6 строк (max-height 7.8em)', /\.bs-lt__msg\{[^}]*max-height:7\.8em/.test(css));
+        const lob = () => r.html.querySelector('.bs-lt__lobby').textContent;
+        const n1 = lob(); r.c.bs.cfg({ mode: 'short' }); const n2 = lob();
+        t('лото (ревью 1, L12): строка «Игра» — коротко: «Обычная — до «Лото!»», «Короткая — до строки»', /◀ Обычная — до «Лото!» ▶/.test(n1) && /◀ Короткая — до строки ▶/.test(n2));
+    }
     {
         const s = fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8');
         t('лото: вкладка «Лото» открывается только по ОК (как «Викторина»): фокус не меняет экран, ОК — lotoOpen',

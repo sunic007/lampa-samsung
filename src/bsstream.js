@@ -2401,7 +2401,8 @@ var BSStream = (function () {
         // «Викторина» (владелец 2026-12-30, 78-quiz.js): игроки с телефонов по Wi-Fi — тоже в капсуле видов «Нового года» (sub:quiz);
         // только где телефоны могут войти (quizGate): иначе раздела нет и там, где его сохранили в «Моих сервисах»
         { id: 'sec_quiz', name: 'Викторина', ico: 'tree', color: '#FFD43B', tile: '#0F5C3C', own: true, has: function () { return quizGate(); }, go: quizOpen },
-        // «Лото Деда Мороза» (владелец 2026-12-31, 79-loto.js): только ТВ и пульт — видно везде, где «Стрим»; выключатель bs_loto = 'false'
+        // «Лото Деда Мороза» (владелец 2026-12-31, 79-loto.js): без телефонов — где есть пульт или клавиатура (ТВ, приставка, компьютер;
+        // на телефоне и планшете играть нечем — нет, lotoOn); выключатель bs_loto = 'false'
         { id: 'sec_loto', name: 'Лото', ico: 'keg', color: '#FF8A7A', tile: '#7A1F3D', own: true, has: function () { return lotoOn(); }, go: lotoOpen },
         // «YouTube» с переводом (владелец 2026-12-16, 76-youtube.js) — только на ТВ Samsung (ytAvail); без него
         // раздела нет ни во вкладках, ни в «Мои сервисы»
@@ -3260,7 +3261,7 @@ var BSStream = (function () {
             // «Новый год»: последний вид — «Викторина»; это не ряды, а свой экран (78-quiz.js): ОК открывает его (tab() в 30-home.js).
             // Только где телефоны могут войти в игру (quizGate): иначе капсула кончается «Клипами»
             if (svc === NY && quizGate()) mk(sub, 'sub:quiz', 'Викторина', false, 'bs-tab--sub');
-            // и «Лото» (79-loto.js) — тоже свой экран по ОК; телефоны не нужны — без гейта, только выключатель bs_loto
+            // и «Лото» (79-loto.js) — тоже свой экран по ОК; где есть пульт или клавиатура (lotoOn: не телефон и не планшет), выключатель bs_loto
             if (svc === NY && lotoOn()) mk(sub, 'sub:loto', 'Лото', false, 'bs-tab--sub');
         }
         if (phoneLook()) tabsTouch(bar);                            // телефон / планшет: ленту тянут пальцем (на ТВ — ничего)
@@ -3899,7 +3900,7 @@ var BSStream = (function () {
         head('Подборки');
         grid.className += ' bs-svp__grid--coll';                    // телефон: подборки и длинные разделы — по 2 в ряд (CSS .bs-svp--phone)
         // 2.4.48: и «Новый год», и наш экран «Караоке» — тоже здесь; пять плиток в строку (окно без прокрутки), подпись — короткая
-        // «YouTube» — шестой плиткой, только когда раздел есть на этом ТВ (ytAvail); «Лото» (79-loto.js) — последней, если не выключено (bs_loto)
+        // «YouTube» — шестой плиткой, только когда раздел есть на этом ТВ (ytAvail); «Лото» (79-loto.js) — последней, где оно есть (lotoOn)
         COLLS.concat([NY, secById('sec_karaoke')], secAvail(secById('sec_youtube')) ? [secById('sec_youtube')] : [], secAvail(secById('sec_loto')) ? [secById('sec_loto')] : []).forEach(function (c) {
             var t = put(c.id, 'bs-svp__t--coll');
             t.bsBg = svcGrad(svcShade(c.tile, -0.2), svcShade(c.tile, -0.38), svcShade(c.tile, -0.62));   // темнее плитки: белый текст читается
@@ -4374,7 +4375,7 @@ var BSStream = (function () {
             L.Component.add(C_SRC, SourceScreen);
             L.Component.add(C_KAR, KaraokeScreen);
             L.Component.add(C_QZ, QuizComp);                         // «Викторина» (78-quiz.js): где её не видно — первым экраном не открывается
-            L.Component.add(C_LT, LotoComp);                         // «Лото» (79-loto.js): выключено (bs_loto = false) — первым экраном не открывается
+            L.Component.add(C_LT, LotoComp);                         // «Лото» (79-loto.js): выключено или телефон/планшет — первым экраном не открывается
             if (ytAvail()) L.Component.add(C_YT, YoutubeScreen);     // «YouTube» с переводом — только на ТВ Samsung
         }
         if (L.Api && L.Api.sources && !L.Api.sources[NP]) L.Api.sources[NP] = npSource();
@@ -15215,10 +15216,15 @@ var BSStream = (function () {
      *  • Звук — quizSfx и мотивы QZ_MEL; голос Деда Мороза — только события через quizSay (не больше LT_SAY_MAX за партию; без
      *    ключа Gemini игра идёт молча со звуками). Куранты (quizChimes) ставят игру на паузу до полуночи. Заставка Lampa идущую
      *    игру не закрывает (как в «Викторине»: таймер заставки заново раз в 30 с).
-     *  • Видно везде, где «Стрим» (без гейта «Викторины»: телефоны не нужны). Выключатель — localStorage bs_loto = 'false'.
+     *  • Видно в «Стриме» там, где есть пульт или клавиатура: ТВ и приставки (BSDevice.tv()) — подсказки пульта, компьютер
+     *    (desktopHome: мышь, окно больше 1024 px) — подсказки клавиатуры (Enter, ↑, Esc). Телефон и планшет — нет: экрана
+     *    касанием у лото нет (ревью 1, L1; правило 17). Гейта «Викторины» нет (телефоны не нужны). Выключатель — bs_loto = 'false'.
+     *  • Итоги не пропускаются ритмичным ОК: пока на экране приз, кончивший партию, ОК ничего не делает (итоги — сами через
+     *    LT_FIN_MS), на итогах ОК — не раньше LT_FIN_GUARD (ревью 1, L2).
      *  • Бюджет ТВ (правило 25): все узлы строятся один раз, ≤ 200 со скрытыми (6 карточек × 15 чисел — по узлу на число, без
      *    обёрток; подписи строк игроков — ::before), анимация только transform/opacity, CSS на flex (Chromium 47 без grid). */
-    var C_LT = 'bs_loto', LT_OFF = 'bs_loto', LT_CFG = 'bs_loto_cfg', LT_GUARD = 700, LT_NICK_MS = 3000, LT_SAY_MAX = 15, LT_FIN_MS = 2600, LT_MIN = 2, LT_MAX = 6;
+    var C_LT = 'bs_loto', LT_OFF = 'bs_loto', LT_CFG = 'bs_loto_cfg', LT_GUARD = 700, LT_NICK_MS = 3000, LT_SAY_MAX = 15, LT_FIN_MS = 2600, LT_FIN_GUARD = 2000, LT_MIN = 2, LT_MAX = 6;
+    var LT_AC_MS = 400;                                         // звук готовим после первого кадра экрана, не в первом нажатии (ревью 1, L3: 109–129 мс при CPU ×6)
     var LT_NAMES = ['Мама', 'Папа', 'Бабушка', 'Дедушка', 'Сын', 'Дочь', 'Брат', 'Сестра', 'Внук', 'Внучка', 'Тётя', 'Дядя', 'Гость', 'Друг', 'Подруга'];
     /* народные прозвища чисел — только семейные (21, 69 и подобные — нет) */
     var LT_NICKS = { 1: 'Кол', 2: 'Лебедь', 3: 'Три поросёнка', 4: 'Стульчик', 5: 'Пятёрка', 7: 'Кочерга', 8: 'Снеговик', 10: 'Пальчики', 11: 'Барабанные палочки',
@@ -15226,9 +15232,34 @@ var BSStream = (function () {
         44: 'Стульчики', 45: 'Баба ягодка опять', 48: 'Половинку просим', 50: 'Полсотни', 55: 'Перчатки', 60: 'Час', 66: 'Валенки', 77: 'Топорики', 80: 'Бабушка',
         88: 'Бабушкины очки', 89: 'Дедушкин сосед', 90: 'Дедушка Мороз' };
     var LT_HINT = 'Совет: малыш — в паре со взрослым; гостей больше шести — играйте парами.';
-    var LT_RULES = 'ОК — тянуть бочонок, число читает вслух тот, кто тянет. Телевизор сам отмечает числа. «Квартира!» — строке не хватает одного числа. ' +
-        'Закрыли строку — кричите «Строка!» и жмите ▲: конфетка и ещё одна за крик. Вся карточка — «Лото!»: 3 конфетки. Не успели крикнуть — Дед Мороз засчитает сам.';
-    function lotoOn() { return lsGet(LT_OFF) !== 'false'; }
+    /* Клавиши в подсказках — те, что есть у устройства (правило 17): пульт ТВ или клавиатура компьютера (ядро: Enter — ОК,
+     * стрелки, Esc и Backspace — «Назад»). */
+    var LT_KEYS = {
+        tv: { ok: 'ОК', up: '▲', ud: '▲ ▼', lr: '◀ ▶', back: 'Назад', top: 'вверх', dev: 'Только телевизор и пульт', who: 'Телевизор' },
+        kb: { ok: 'Enter', up: '↑', ud: '↑ ↓', lr: '← →', back: 'Esc', top: '↑', dev: 'Только компьютер и клавиатура', who: 'Компьютер' }
+    };
+    var LT_MORE = { 2: 'двоих', 3: 'троих', 4: 'четверых' };
+    /** Правила в лобби. «Строка!» — только первая закрытая строка в игре (ревью 1, L6: вторая закрытая строка приза не даёт). */
+    function lotoRules(K) {
+        return K.ok + ' — тянуть бочонок, число читает вслух тот, кто тянет. ' + K.who + ' сам отмечает числа. «Квартира!» — строке не хватает одного числа. ' +
+            'Первая закрытая строка в игре — «Строка!»: кричите и жмите ' + K.up + ' — конфетка и ещё одна за крик. Вся карточка — «Лото!»: 3 конфетки. ' +
+            'Не успели крикнуть — Дед Мороз засчитает сам. Короткая игра — до первой строки, обычная — до «Лото!».';
+    }
+    /** Пульт: ТВ или приставка (src/bsdevice.js). */
+    function lotoTv() { try { return !!(window.BSDevice && fn(BSDevice, 'tv') && BSDevice.tv()); } catch (e) { return false; } }
+    /** Лото видно: не выключено и есть чем играть — пульт (ТВ, приставка) или клавиатура с мышью (компьютер, desktopHome). Телефон
+     *  и планшет (и iPad в альбомной, который ядро и phoneLook считают «ТВ») — нет: ни вида в капсуле, ни раздела, ни плитки,
+     *  первым экраном — на главную (ревью 1, L1). */
+    function lotoOn() { return lsGet(LT_OFF) !== 'false' && (lotoTv() || !!desktopHome()); }
+    /** «А», «А и Б», «А, Б и В». */
+    function lotoAnd(l) { return l.length < 2 ? String(l.length ? l[0] : '') : l.slice(0, -1).join(', ') + ' и ' + l[l.length - 1]; }
+    /** «Квартира!»: [{n: имя, w: [числа]}] — до трёх игроков по именам, больше — двое и «ещё у троих» (на карточках «ждёт N» видно
+     *  и так; столбец слева — не больше 6 строк, ревью 1, L7). */
+    function lotoKv(l) {
+        var o = [], i, n = l.length > 3 ? 2 : l.length;
+        for (i = 0; i < n; i++) o.push(l[i].n + ' ждёт ' + lotoAnd(l[i].w));
+        return 'Квартира! ' + o.join(', ') + (l.length > n ? ' — и ещё у ' + LT_MORE[l.length - n] : '');
+    }
     function lotoNick(n) { return LT_NICKS.hasOwnProperty(n) ? LT_NICKS[n] : ''; }
     function lotoMix(l, rnd) { for (var i = l.length - 1; i > 0; i--) { var j = rnd(i + 1), t = l[i]; l[i] = l[j]; l[j] = t; } return l; }
     /** Карточка: [[5], [5], [5]] — в строке 5 разных десятков по возрастанию, 15 разных чисел 1–90. rnd(n) — 0..n-1 (quizRnd). */
@@ -15316,15 +15347,16 @@ var BSStream = (function () {
         if (g.pend) { p = g.pend; lotoAward(g, p, true); g.shoutAt = g.i; return { r: 'ok', kind: p.kind, who: p.who.slice(), end: g.over }; }
         return { r: g.shoutAt === g.i ? 'again' : 'early' };
     }
-    /** ОК не чаще раза в 700 мс (двойное нажатие пульта); часы ТВ отвели назад — не застреваем. */
-    function lotoGuard(last, now) { return !last || now < last || now - last >= LT_GUARD; }
+    /** ОК не чаще раза в 700 мс (двойное нажатие пульта; ms — другой срок); часы ТВ отвели назад — не застреваем. */
+    function lotoGuard(last, now, ms) { return !last || now < last || now - last >= (ms || LT_GUARD); }
     function lotoOpen() {
         var a = null;
         try { a = Lampa.Activity.active(); } catch (e) {}
         if (a && a.component === C_LT) return;
         Lampa.Activity.push({ url: '', title: 'Лото', component: C_LT, page: 1 });
     }
-    /** Экран для ядра: выключено (bs_loto = false), а ядро открывает «Лото» первым экраном (последнее место, ссылка) — на главную. */
+    /** Экран для ядра: выключено (bs_loto = false) или нечем играть (телефон, планшет), а ядро открывает «Лото» первым экраном
+     *  (последнее место, ссылка) — на главную. */
     function LotoComp(object) {
         var html, gone = false;
         if (lotoOn()) return new LotoScreen(object);
@@ -15338,9 +15370,10 @@ var BSStream = (function () {
     }
     var LT_CUR = null;
     function LotoScreen(object) {
-        var self = this, html = div('bs-lt'), dead = false, E = {}, menuOpen = false, menuAct = null, prevScr = null;
-        var timers = { nick: 0, sv: 0, fin: 0, ch: 0 };
-        var G = { ph: 'lobby', n: 4, names: [0, 1, 2, 3, 4, 5], mode: 'normal', area: 'start', fb: 0, g: null, okAt: 0, riddle: 0, last: 0, vis: {}, seen: {}, sayN: 0, kvN: 0, earlyN: 0,
+        var self = this, html = div('bs-lt'), dead = false, E = {}, menuOpen = false, menuAct = null;
+        var K = LT_KEYS[lotoTv() ? 'tv' : 'kb'];                  // подсказки: пульт ТВ или клавиатура компьютера (ревью 1, L1)
+        var timers = { nick: 0, sv: 0, fin: 0, ch: 0, ac: 0 };
+        var G = { ph: 'lobby', n: 4, names: [0, 1, 2, 3, 4, 5], mode: 'normal', area: 'start', fb: 0, g: null, okAt: 0, finAt: 0, riddle: 0, last: 0, vis: {}, seen: {}, sayN: 0, kvN: 0, earlyN: 0,
             chimed: false, fakeCh: null, saverOn: false, saverAt: 0, nickMs: LT_NICK_MS, kegA: false, win: {} };
         this.create = function () { try { build(); } catch (e) { log('лото:', e && e.message); } return this.render(); };
         this.render = function (js) { return js ? html : $(html); };
@@ -15377,7 +15410,7 @@ var BSStream = (function () {
             E.start = div('bs-lt__btn bs-lt__start', set, 'Раздать карточки');
             help = div('bs-lt__help', lob);
             div('bs-lt__kid', help, LT_HINT);
-            div('bs-lt__rules', help, LT_RULES);
+            div('bs-lt__rules', help, lotoRules(K));
             /* игра */
             play = E.play = div('bs-lt__play', html);
             side = div('bs-lt__side', play);
@@ -15418,21 +15451,28 @@ var BSStream = (function () {
         }
         function say(t) { if (G.sayN >= LT_SAY_MAX) return; G.sayN++; quizSay(t); }
         function sfx(k) { quizSfx(k); }
+        /** Звук и голос события — сразу после нажатия, не в нём: нажатие с призом укладывается в кадр (ревью 1, L3). */
+        function afterKey(f) { setTimeout(function () { if (!dead) f(); }, 0); }
+        /** Приз, который кончил партию, на экране LT_FIN_MS — потом итоги сами. */
+        function finSoon() { clearTimeout(timers.fin); timers.fin = setTimeout(function () { timers.fin = 0; finalGo(); }, LT_FIN_MS); }
+        /** Уйти с экрана: голос и музыка — сразу (экран уберут через 200 мс, а новый может начаться раньше — ревью 1, L3). */
+        function leave() { quizHush(); quizMusicOff(); quizLeave(); }
         /* --- лобби --- */
         function areas() { var l = ['n'], i; for (i = 0; i < G.n; i++) l.push('p' + i); l.push('mode', 'start'); return l; }
         function paintLobby() {
             var i, k, R = E.rows;
             txt(R.n.bsV, '◀ ' + G.n + ' ▶');
-            txt(R.mode.bsV, G.mode === 'short' ? '◀ Короткая (до первой строки) ▶' : '◀ Обычная (до «Лото!») ▶');
+            // коротко: «Короткая (до первой строки)» заполняла ячейку до края — на шрифтах ТВ могла обрезаться (ревью 1, L12)
+            txt(R.mode.bsV, G.mode === 'short' ? '◀ Короткая — до строки ▶' : '◀ Обычная — до «Лото!» ▶');
             for (i = 0; i < LT_MAX; i++) { txt(R['p' + i].bsV, LT_NAMES[G.names[i]]); flip(R['p' + i], 'hide', i >= G.n); }
             for (k in R) if (R.hasOwnProperty(k)) flip(R[k], 'focus', G.area === k);
             flip(E.start, 'focus', G.area === 'start');
-            txt(E.sub, 'Только телевизор и пульт');
-            txt(E.hint, G.area === 'start' ? 'ОК — раздать карточки · вверх — настройки · Назад — выйти' : '◀ ▶ — изменить · ▲ ▼ — строка · Назад — выйти');
+            txt(E.sub, K.dev);
+            txt(E.hint, G.area === 'start' ? K.ok + ' — раздать карточки · ' + K.top + ' — настройки · ' + K.back + ' — выйти' : K.lr + ' — изменить · ' + K.ud + ' — строка · ' + K.back + ' — выйти');
         }
         function lobbyKey(k) {
             var L = areas(), i = L.indexOf(G.area);
-            if (k === 'back') return quizLeave();
+            if (k === 'back') return leave();
             if (k === 'up' || k === 'down') { G.area = L[Math.max(0, Math.min(L.length - 1, (i < 0 ? 0 : i) + (k === 'up' ? -1 : 1)))]; return paintLobby(); }
             if (k === 'left' || k === 'right') return change(k === 'left' ? -1 : 1);
             if (k === 'ok') return G.area === 'start' ? deal() : change(1);
@@ -15451,7 +15491,7 @@ var BSStream = (function () {
             var g, i, j, c, x;
             g = G.g = lotoGame({ names: names(), mode: G.mode });
             G.vis = {}; G.seen = {}; G.win = {}; G.sayN = 0; G.kvN = 0; G.earlyN = 0; G.last = 0; G.riddle = 0; G.okAt = Date.now();
-            clearTimeout(timers.nick); clearTimeout(timers.fin);
+            clearTimeout(timers.nick); clearTimeout(timers.fin); timers.nick = timers.fin = 0;
             for (i = 0; i < LT_MAX; i++) {
                 c = E.cd[i]; x = g.pl[i];
                 flip(c, 'hide', !x);
@@ -15462,10 +15502,9 @@ var BSStream = (function () {
             }
             cfgSave();
             txt(E.keg, '?'); txt(E.nick, '');
-            msg('Карточки розданы! ' + g.pl[0].n + ', тяните первый бочонок — ОК', '');
+            msg('Карточки розданы! ' + g.pl[0].n + ', тяните первый бочонок — ' + K.ok, '');
             setPh('play');
-            sfx('new');
-            say(quizHo('Дед Мороз раздал карточки! Тянем бочонки!'));
+            afterKey(function () { sfx('new'); say(quizHo('Дед Мороз раздал карточки! Тянем бочонки!')); });
         }
         function msg(t, kind) {
             txt(E.msg, t);
@@ -15477,13 +15516,16 @@ var BSStream = (function () {
             if (!lotoGuard(G.okAt, now)) return;
             G.okAt = now;
             if (G.riddle) return reveal();                        // ОК во время загадки — сразу число
-            if (!g || g.over) return finalGo();
+            // приз, кончивший партию, ещё на экране — ОК ничего не делает, итоги сами через LT_FIN_MS: ритмичный ОК (тянут, не
+            // крича) не пропускает ни надпись приза, ни итоги (ревью 1, L2)
+            if (g && g.over && timers.fin) return;
+            if (!g || g.over) return finalGo();                   // (вернулись к оконченной партии — итоги сразу)
             if (chimesNow()) return chimes();
             G.win = {};
             r = lotoDraw(g);
             if (!r) return finalGo();
             if (r.auto) prize(r.auto, false);
-            if (r.end) { paint(); timers.fin = setTimeout(finalGo, LT_FIN_MS); return; }
+            if (r.end) { paint(); finSoon(); return; }
             G.last = r.n;
             G.kegA = !G.kegA;
             sfx('new');
@@ -15496,20 +15538,23 @@ var BSStream = (function () {
             }
             reveal(false);
         }
-        /** Число открыто: отметить на карточках (ТВ сам), «Квартира» у тех, у кого появилась. */
+        /** Число открыто: отметить на карточках (ТВ сам), «Квартира» у тех, у кого появилась. quietMsg — надпись не менять (крик). */
         function reveal(quietMsg) {
-            var n = G.riddle || G.last, g = G.g, kv = [], i, w, k, quiet;
-            clearTimeout(timers.nick);
+            var n = G.riddle || G.last, g = G.g, kv = [], i, j, w, k, nums, quiet;
+            clearTimeout(timers.nick); timers.nick = 0;
             G.riddle = 0;
             if (!g || !n) return paint();
             G.vis[n] = true;
-            for (i = 0; i < g.pl.length; i++) {
-                w = lotoWait(g.pl[i].card, G.vis, g.line);
-                if (w.length) { k = i + ':' + w[0].r + ':' + w[0].n + ':' + (g.line ? 1 : 0); if (!G.seen[k]) { G.seen[k] = 1; kv.push(g.pl[i].n + ' ждёт ' + w[0].n); } }
-            }
             quiet = quietMsg === true || !!G.win.on;              // приз этого ОК («засчитал сам») не закрываем другой надписью
-            if (kv.length && !quiet) {
-                msg('Квартира! ' + kv.join(', '), 'kv');
+            // «Квартира» — каждая ждущая строка (у карточки их может быть две, вторая — позже первой); отмечаем сказанной, только
+            // когда сказали: молча (приз этого ОК, крик) — скажем на следующем бочонке, если строка ещё ждёт (ревью 1, L5)
+            if (!quiet) for (i = 0; i < g.pl.length; i++) {
+                w = lotoWait(g.pl[i].card, G.vis, g.line); nums = [];
+                for (j = 0; j < w.length; j++) { k = i + ':' + w[j].r + ':' + w[j].n + ':' + (g.line ? 1 : 0); if (!G.seen[k]) { G.seen[k] = 1; nums.push(w[j].n); } }
+                if (nums.length) kv.push({ n: g.pl[i].n, w: nums });
+            }
+            if (kv.length) {
+                msg(lotoKv(kv), 'kv');
                 sfx('join');
                 if (G.kvN++ < 3) say('Квартира!');
             } else if (!quiet) msg(lotoNick(n) ? lotoNick(n) + ' — ' + n + '!' : 'Бочонок ' + n, '');
@@ -15519,33 +15564,42 @@ var BSStream = (function () {
             var g = G.g, who = [], i, line = p.kind === 'line', pts = line ? 1 : 3;
             for (i = 0; i < p.who.length; i++) { who.push(g.pl[p.who[i]].n); G.win[p.who[i]] = 1; }
             G.win.on = true;
-            msg((line ? 'Строка! ' : 'Лото! ') + who.join(' и ') + (bonus ? ': +' + pts + ' и +1 за крик!' : ' — засчитал Дед Мороз: +' + pts), 'win');
-            sfx('win');
-            say(bonus ? (line ? 'Строка! Молодцы, успели крикнуть!' : 'Лото! Вот это удача!') : (line ? 'Ой, прозевали строку! Дед Мороз всё видит!' : 'Лото! Дед Мороз заметил сам!'));
+            msg((line ? 'Строка! ' : 'Лото! ') + lotoAnd(who) + (bonus ? ': +' + pts + ' и +1 за крик!' : ' — засчитал Дед Мороз: +' + pts), 'win');
+            afterKey(function () {
+                sfx('win');
+                say(bonus ? (line ? 'Строка! Молодцы, успели крикнуть!' : 'Лото! Вот это удача!') : (line ? 'Ой, прозевали строку! Дед Мороз всё видит!' : 'Лото! Дед Мороз заметил сам!'));
+            });
         }
         function shout() {
             var r;
             if (!G.g) return;
             if (G.riddle) reveal(true);                           // крикнули по загадке — число открываем и проверяем
             r = lotoShout(G.g);
-            if (r.r === 'ok') { G.win = {}; prize(r, true); paint(); if (r.end) { clearTimeout(timers.fin); timers.fin = setTimeout(finalGo, LT_FIN_MS); } return; }
-            if (r.r === 'early') { msg('Ещё рано! Ничего не закрыто — играем дальше', 'early'); sfx('end'); if (G.earlyN++ < 2) say('Ещё рано!'); }
+            if (r.r === 'ok') { G.win = {}; prize(r, true); paint(); if (r.end) finSoon(); return; }
+            // после «Строки» (в обычной игре) другие строки приза не дают — «Ничего не закрыто» было бы неправдой (ревью 1, L6)
+            if (r.r === 'early') { msg(G.g.line ? 'Строка уже разыграна — теперь до «Лото!»' : 'Ещё рано! Ничего не закрыто — играем дальше', 'early'); sfx('end'); if (G.earlyN++ < 2) say('Ещё рано!'); }
             else if (r.r === 'again') msg('Уже засчитали! Тяните следующий бочонок', '');
             paint();
         }
         function chimes() {
             setPh('chimes');
-            txt(E.keg, '12'); txt(E.nick, 'Бой курантов');
+            // в бочонке не «12» крупным числом, как вытянутый бочонок: игроки искали бы 12 на карточках (ревью 1, L7)
+            E.keg.className = 'bs-lt__keg';
+            txt(E.keg, 'Бом!'); txt(E.nick, 'Бой курантов');
             msg('Загадайте желание! Игра продолжится в полночь', 'win');
             sfx('win');
             say(quizHo('Бьют куранты! Загадайте желание!'));
+            chimesWatch();
+        }
+        /** Раз в секунду: куранты кончились — «С Новым годом!» и игра дальше. На паузе экрана стоит (pause), вернулись — заново (start). */
+        function chimesWatch() {
             clearInterval(timers.ch);
             timers.ch = setInterval(function () {
                 var on;
                 try { on = G.fakeCh ? !!G.fakeCh() : quizChimes(new Date()); } catch (e) { on = false; }
                 if (dead || on) return;
-                clearInterval(timers.ch); G.chimed = true;
-                msg('С Новым годом! Тяните бочонок — ОК', 'win');
+                clearInterval(timers.ch); timers.ch = 0; G.chimed = true;
+                msg('С Новым годом! Тяните бочонок — ' + K.ok, 'win');
                 sfx('win'); say('С Новым годом!');
                 txt(E.keg, G.last || '?'); txt(E.nick, '');
                 setPh('play');
@@ -15554,7 +15608,7 @@ var BSStream = (function () {
         /* --- итоги --- */
         function finalGo() {
             var g = G.g, list, gr, k, p, mel = null, i;
-            clearTimeout(timers.fin); clearTimeout(timers.nick); G.riddle = 0;
+            clearTimeout(timers.fin); clearTimeout(timers.nick); timers.fin = timers.nick = 0; G.riddle = 0;
             if (!g) return toLobby();
             list = g.pl.map(function (x, i) { return { pid: i, s: x.s, n: x.n }; });
             gr = quizPodium(list);
@@ -15567,22 +15621,26 @@ var BSStream = (function () {
                 txt(p.bsB, String(gr[k].pl));
             }
             G.fb = 0;
+            G.finAt = Date.now();                                 // ОК на итогах — не раньше LT_FIN_GUARD (ревью 1, L2)
             setPh('final');
             for (i = 0; i < QZ_MEL.length; i++) if (QZ_MEL[i].id === 'elka') mel = QZ_MEL[i];
             if (mel) quizMelPlay(mel);
             say(quizHo('Игра окончена! Поздравляем победителей!'));
         }
         function finalKey(k) {
+            var now;
             if (k === 'left' || k === 'right') { G.fb = Math.max(0, Math.min(2, G.fb + (k === 'left' ? -1 : 1))); return paint(); }
             if (k === 'back') return toLobby();
             if (k !== 'ok') return;
-            if (!lotoGuard(G.okAt, Date.now())) return;
+            // итоги только появились (по таймеру — тогда G.okAt старый): ОК, нажатый, чтобы тянуть бочонок, новую партию не начинает
+            now = Date.now();
+            if (!lotoGuard(G.okAt, now) || !lotoGuard(G.finAt, now, LT_FIN_GUARD)) return;
             quizHush();
             if (G.fb === 0) return deal();
             if (G.fb === 1) return toLobby();
-            quizLeave();
+            leave();
         }
-        function toLobby() { clearTimeout(timers.fin); clearTimeout(timers.nick); clearInterval(timers.ch); quizHush(); G.riddle = 0; G.g = null; G.area = 'start'; setPh('lobby'); }
+        function toLobby() { clearTimeout(timers.fin); clearTimeout(timers.nick); clearInterval(timers.ch); timers.fin = timers.nick = timers.ch = 0; quizHush(); G.riddle = 0; G.g = null; G.area = 'start'; setPh('lobby'); }
         function menu() {
             if (G.riddle) reveal();
             menuOpen = true;
@@ -15590,7 +15648,7 @@ var BSStream = (function () {
                 menuOpen = false; menuAct = null;
                 try { Lampa.Controller.toggle('content'); } catch (e) {}
                 if (v === 'new') return toLobby();
-                if (v === 'exit') return quizLeave();
+                if (v === 'exit') return leave();
                 paint();
             };
             try {
@@ -15617,7 +15675,7 @@ var BSStream = (function () {
             if (G.ph === 'final') {
                 for (i = 0; i < 3; i++) flip(E.fb[i], 'focus', G.fb === i);
                 txt(E.sub, g ? (g.mode === 'short' ? 'Короткая' : 'Обычная') + ' · бочонков ' + g.drawn.length : '');
-                txt(E.hint, '◀ ▶ — выбрать · ОК — дальше · Назад — к игрокам');
+                txt(E.hint, K.lr + ' — выбрать · ' + K.ok + ' — дальше · ' + K.back + ' — к игрокам');
                 return;
             }
             if (!g) return;
@@ -15625,10 +15683,11 @@ var BSStream = (function () {
             txt(E.turn, 'Тянет: ' + g.pl[g.turn].n);
             if (G.ph === 'play') {
                 txt(E.keg, G.riddle ? '?' : G.last || '?');
-                txt(E.nick, G.riddle ? lotoNick(G.riddle) : G.last ? lotoNick(G.last) : 'Нажмите ОК');
+                txt(E.nick, G.riddle ? lotoNick(G.riddle) : G.last ? lotoNick(G.last) : 'Нажмите ' + K.ok);
                 E.keg.className = 'bs-lt__keg' + (G.last ? ' bs-lt__keg--' + (G.kegA ? 'a' : 'b') : '') + (G.riddle ? ' bs-lt__keg--q' : '');
             }
-            txt(E.hint, 'ОК — тянуть бочонок · ▲ — «Крикнули!» · Назад — меню');
+            // куранты: ОК и ▲ не работают — подсказка об этом, не про бочонок (ревью 1, L7)
+            txt(E.hint, G.ph === 'chimes' ? 'Куранты! Игра — в полночь · ' + K.back + ' — меню' : K.ok + ' — тянуть бочонок · ' + K.up + ' — «Крикнули!» · ' + K.back + ' — меню');
             for (i = 0; i < g.pl.length; i++) {
                 x = g.pl[i]; c = E.cd[i];
                 rows = lotoRows(x.card, G.vis);
@@ -15650,7 +15709,7 @@ var BSStream = (function () {
         this.start = function () {
             if (dead) return;
             qz().paused = false;                                   // без этого quizAc и quizSay молчат (экран «Викторины» мог поставить паузу)
-            if (qz().screen !== self) { prevScr = qz().screen || null; qz().screen = self; }
+            qz().screen = self;
             var C = Lampa.Controller;
             C.add('content', {
                 link: self,
@@ -15665,11 +15724,17 @@ var BSStream = (function () {
             fit();
             clearInterval(timers.sv); timers.sv = setInterval(saverKeep, QZ_SAVER_MS);   // заставка Lampa не закрывает идущую партию
             if (menuOpen) { menuOpen = false; menuAct = null; }   // меню закрыли снаружи — пульт не должен остаться мёртвым
+            if (G.ph === 'chimes' && !timers.ch) chimesWatch();    // куранты шли, когда экран закрыли, — ждём полночь дальше
+            if (G.ph === 'play' && G.g && G.g.over && !timers.fin) finSoon();   // партия кончилась перед паузой — итоги, как обычно
+            // звук — после первого кадра экрана: AudioContext создаётся 100+ мс при CPU ×6, раньше это платило первое нажатие
+            clearTimeout(timers.ac); timers.ac = setTimeout(function () { timers.ac = 0; if (!dead && !qz().paused && qz().screen === self) quizAc(); }, LT_AC_MS);
             paint();
         };
         this.pause = function () {
             qz().paused = true;
-            if (G.riddle) reveal(true);
+            // за чужим экраном ни итогов (мелодия и «Игра окончена!» звучали бы там), ни курантов; вернулись — start (ревью 1, L4)
+            clearTimeout(timers.fin); clearInterval(timers.ch); clearTimeout(timers.ac); timers.fin = timers.ch = timers.ac = 0;
+            if (G.riddle) reveal();                                // число открыто (молча: пауза) с обычной надписью, не «Загадка!»
             quizHush(); quizMusicOff();
             clearInterval(timers.sv);
             try { document.body.classList.remove('bs-lt-on'); } catch (e) {}
@@ -15677,19 +15742,19 @@ var BSStream = (function () {
         this.stop = function () {};
         this.destroy = function () {
             dead = true;
-            clearTimeout(timers.nick); clearTimeout(timers.fin); clearInterval(timers.ch); clearInterval(timers.sv);
+            clearTimeout(timers.nick); clearTimeout(timers.fin); clearInterval(timers.ch); clearInterval(timers.sv); clearTimeout(timers.ac);
             try { var sv = saver(); if (sv && sv.listener) { sv.listener.remove('start', saverStart); sv.listener.remove('stop', saverStop); } } catch (e) {}
             window.removeEventListener('resize', onResize);
-            quizHush(); quizMusicOff();
             try { document.body.classList.remove('bs-lt-on'); } catch (e) {}
-            if (qz().screen === self) qz().screen = prevScr;
-            qz().paused = true;
+            // ядро убирает экран через 200 мс после того, как начался предыдущий: за это время мог открыться новый экран со звуком
+            // («Лото» снова, «Викторина») — общий звук, голос и паузу трогаем, только если они ещё наши (ревью 1, L3)
+            if (qz().screen === self) { quizHush(); quizMusicOff(); qz().screen = null; qz().paused = true; }
             if (LT_CUR === self) LT_CUR = null;
             if (html.parentNode) html.parentNode.removeChild(html);
         };
         // для проверок (tests/loto.cjs, tests/browser-smoke.mjs --loto-only)
         this.bs = { key: key, voiceDown: function () {},
-            fast: function (ms) { G.nickMs = ms; }, unguard: function () { G.okAt = 0; },
+            fast: function (ms) { G.nickMs = ms; }, unguard: function () { G.okAt = 0; G.finAt = 0; },
             cfg: function (o) { if (o.n >= LT_MIN && o.n <= LT_MAX) G.n = o.n; if (o.mode) G.mode = o.mode === 'short' ? 'short' : 'normal'; if (isArr(o.names)) o.names.forEach(function (v, i) { var k = LT_NAMES.indexOf(v); if (k >= 0 && i < LT_MAX) G.names[i] = k; }); G.area = 'start'; if (G.ph === 'lobby') setPh('lobby'); },
             // следующие бочонки — эти числа (снимки «Квартиры» и приза)
             stack: function (l) { var g = G.g, rest; if (!g) return false; rest = g.bag.slice(g.i).filter(function (n) { return l.indexOf(n) < 0; }); g.bag = g.bag.slice(0, g.i).concat(l.filter(function (n) { return !g.marks[n]; }), rest); return true; },
@@ -15732,7 +15797,9 @@ var BSStream = (function () {
             '.bs-lt--lobby .bs-lt__lobby,.bs-lt--play .bs-lt__play,.bs-lt--chimes .bs-lt__play{' + flex + '}.bs-lt--final .bs-lt__final{' + col + '}' +
             /* лобби */
             '.bs-lt__set{width:52em;max-width:60%;' + keep + ';' + col + ';' + center + ';margin-right:3em}' +
-            '.bs-lt__row{' + flex + ';' + mid + ';' + fill + ';min-height:3em;max-height:4.6em;padding:0 1em;border-radius:1em;margin-bottom:.35em;background:' + DUSK + ';border-left:.5em solid transparent}' +
+            // полоса цвета — только у строк игроков: прозрачная полоса у «Карточек» и «Игры» сдвигала кольцо фокуса от края строки (ревью 1, L10)
+            '.bs-lt__row{' + flex + ';' + mid + ';' + fill + ';min-height:3em;max-height:4.6em;padding:0 1em 0 1.5em;border-radius:1em;margin-bottom:.35em;background:' + DUSK + '}' +
+            '.bs-lt__row--p{border-left:.5em solid transparent;padding-left:1em}' +
             '.bs-lt__row.focus,.bs-lt__btn.focus{' + RING + '}' +
             '.bs-lt__rk,.bs-lt__row--p:before{font-size:1.9em;color:' + FOG + ';width:7.5em;white-space:nowrap;overflow:hidden;' + keep + '}' +
             '.bs-lt__row--p:before{content:attr(data-k)}' +
@@ -15754,7 +15821,8 @@ var BSStream = (function () {
             '.bs-lt__keg--q{color:#8C1D2B}' +
             '.bs-lt__nick{font-size:2.6em;font-weight:800;color:' + SUN + ';min-height:2.5em;max-height:2.5em;margin-top:.4em;overflow:hidden;line-height:1.25}' +
             '.bs-lt__turn{font-size:2em;font-weight:700;margin-top:.3em;' + ell + ';max-width:100%}' +
-            '.bs-lt__msg{font-size:2em;line-height:1.3;color:' + SCR + ';margin-top:.6em;max-height:5.2em;overflow:hidden}' +
+            // до 6 строк: «Строка!» троим с «засчитал Дед Мороз» — 5–6 строк крупным шрифтом (ревью 1, L7); столбец вмещает (≈ 44 em из 52)
+            '.bs-lt__msg{font-size:2em;line-height:1.3;color:' + SCR + ';margin-top:.6em;max-height:7.8em;overflow:hidden}' +
             '.bs-lt__msg--kv{color:' + SUN + ';font-weight:800}.bs-lt__msg--early{color:' + FOG + '}' +
             '.bs-lt__msg--win{color:' + SUN + ';font-weight:900;font-size:2.4em}' +
             '.bs-lt__msg--a0{' + an('ltPopA .45s cubic-bezier(.2,.8,.2,1) backwards') + '}.bs-lt__msg--a1{' + an('ltPopB .45s cubic-bezier(.2,.8,.2,1) backwards') + '}' +
@@ -17278,7 +17346,7 @@ var BSStream = (function () {
             task: { at: quizTaskAt, group: quizTaskGroup, who: quizTaskWho, text: quizTaskText, say: quizTaskSay, done: quizTaskDoneSay, hi: quizTaskHi, on: quizTaskOn, mode: quizTaskMode, next: quizTaskNext, list: QZ_TASKS, AT: QZ_TASK_AT, PTS: QZ_TASK_PTS, ALL: QZ_TASK_ALL, MAX: QZ_TASK_MAX, GUARD: QZ_TASK_GUARD, DONE_ALL: QZ_SAY_DONE_ALL,
                 evening: quizEvening, poemDue: quizPoemDue, poemSeen: quizPoemSeen, POEM: QZ_POEM, SAY_MS: QZ_TASK_SAY_MS, SHOW: QZ_TASK_SHOW, DONE_GUARD: QZ_TASK_DONE_GUARD, WHO_ALL: QZ_TASK_WHO_ALL } },
         _loto: { card: lotoCard, bag: lotoBag, rows: lotoRows, full: lotoFull, wait: lotoWait, game: lotoGame, draw: lotoDraw, shout: lotoShout, guard: lotoGuard, nick: lotoNick,
-            on: lotoOn, open: lotoOpen, NICKS: LT_NICKS, NAMES: LT_NAMES, GUARD: LT_GUARD, NICK_MS: LT_NICK_MS, Screen: LotoScreen, COMP: C_LT, cur: function () { return LT_CUR; } },
+            on: lotoOn, open: lotoOpen, kv: lotoKv, and: lotoAnd, NICKS: LT_NICKS, NAMES: LT_NAMES, GUARD: LT_GUARD, FIN_GUARD: LT_FIN_GUARD, FIN_MS: LT_FIN_MS, NICK_MS: LT_NICK_MS, Screen: LotoScreen, COMP: C_LT, cur: function () { return LT_CUR; } },
         _svc: { list: SERVICES, colls: COLLS, ny: NY, nyPath: nyPath, nyData: nyData, nyDataRow: nyDataRow, nyPlay: nyPlay, NY_URLS: NY_URLS, kar: { st: kar, open: karOpen, data: karData, prep: karPrep, play: karPlay, warm: karWarm, warmOff: karWarmOff, started: karStarted, time: karTime, urls: karUrls, Screen: KaraokeScreen, COMP: C_KAR, fold: karFold, findText: karFindText, guestMsg: karGuestMsg, room: karRoom, sync: karSync, guestOff: karGuestOff, guestShow: karGuestShow, resume: karGuestResume, roomRec: karRoomRec, lanOn: karLanOn, lanOff: karLanOff, lanPoll: karLanPoll, findIn: karFind, ytSongs: karYtSongs, ytAdd: karYtAdd, ytKeep: karYtKeep, ytErr: karYtErr }, kindName: KIND_NAME, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, billRow: svcBillRow, chart: { data: chartData, row: chartRow, fresh: chartFresh, ok: chartOk, URLS: CHART_URLS, KEY: CHART_KEY, TTL: CHART_TTL, OLD: CHART_OLD }, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
             pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, ghostWatch: tabGhostWatch, ghostTick: tabGhostTick, ghostDrop: tabGhostDrop, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep,
             secs: SECS, secList: secList, secOpen: secOpen, isSection: svcIsSection, logoUrl: svcLogoUrl },

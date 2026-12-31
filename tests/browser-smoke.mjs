@@ -4194,6 +4194,10 @@ async function quizNetSmoke(variant, width) {
  * кольцо фокуса 4 px; ≤ 16 мс на нажатие при CPU ×6 (лобби и бочонок с 6 карточками); анимации — только transform/opacity;
  * загадка-прозвище 3 с, двойной ОК, ▲ «Ещё рано!», «Квартира» (строка светится, «ждёт N»), «Строка!» по крику (+1 и бонус),
  * «Лото!» — итоги (пьедестал), «Ещё партию» с теми же именами; «Назад» — меню «Продолжить / Новая партия / Выйти».
+ * Ревью 1: ОК во время надписи «Лото!» и сразу на итогах — итоги не пропускаются (L2); ▲ с призом и первое ←/→ после открытия —
+ * тоже ≤ 16 мс при CPU ×6, раздача — замер с предупреждением (переход экрана раз в партию) (L3); «Лото» снова сразу после
+ * выхода — звук не на паузе (L3); самые длинные надписи слева без обрезки (L7); без --loto-w — ещё телефон («Лото» нет) и
+ * компьютер (подсказки клавиатуры) — lotoDevices (L1).
  * Снимки (--shots <папка>): лобби, игра с 6 карточками, «Квартира», приз, пьедестал — на каждой ширине.
  *   node tests/browser-smoke.mjs --loto-only [--loto-w 1920|1280] [--shots <папка>] */
 async function lotoSmoke(width) {
@@ -4246,6 +4250,7 @@ async function lotoSmoke(width) {
             if (!opened) fail(name + ': «Лото» не открылось пультом (' + path0.join(' ') + ')');
         }
         if (!opened) { await page.evaluate(() => window.BSStream._loto.open()); if (!await until(async () => { const s = await scr(); return s && s.ph === 'lobby'; }, 8000)) return fail(name + ': экран «Лото» не открылся'); }
+        await page.evaluate(() => window.BSStream._loto.cur().bs.chimes(() => false));   // 31.12 после 23:55 — куранты (пауза игры); их проверка отдельно
         const kf = await page.evaluate(() => { const o = {}; for (const sh of document.styleSheets) { let rs; try { rs = sh.cssRules; } catch (e) { continue; }
             for (const r of rs) if (r.type === 7 && /^lt[A-Z]/.test(r.name)) { const pr = new Set(); for (const q of r.cssRules) for (let i = 0; i < q.style.length; i++) pr.add(q.style[i]); o[r.name] = [...pr]; } } return o; });
         const badKf = Object.keys(kf).filter(n => kf[n].some(p => !/^(-webkit-)?(transform|opacity|animation-timing-function)$/.test(p)));
@@ -4311,6 +4316,18 @@ async function lotoSmoke(width) {
         S = await scr();
         await budget('игра, 6 карточек');
         await shot('2-game6');
+        // ревью 1, L7: самые длинные надписи столбца слева (приз троим, «Квартира» у троих и у шестерых — самые длинные имена) — без обрезки
+        const fit = await page.evaluate(() => {
+            const side = document.querySelector('.bs-lt__side'), L = window.BSStream._loto, out = [];
+            if (!side || !L.kv || !L.and) return null;
+            const T = [['win', 'Строка! ' + L.and(['Подруга 2', 'Бабушка', 'Дедушка']) + ' — засчитал Дед Мороз: +1'], ['win', 'Лото! ' + L.and(['Подруга 2', 'Бабушка']) + ': +3 и +1 за крик!'],
+                ['kv', L.kv([{ n: 'Подруга 2', w: [47, 12] }, { n: 'Бабушка', w: [52] }, { n: 'Дедушка', w: [90] }])],
+                ['kv', L.kv(['Подруга 2', 'Бабушка', 'Дедушка', 'Внучка', 'Сестра', 'Гость 2'].map((n, i) => ({ n, w: [40 + i, 81 + i] })))]];
+            for (const [k, t] of T) { const e = document.createElement('div'); e.className = 'bs-lt__msg bs-lt__msg--' + k; e.textContent = t; side.appendChild(e); out.push({ t, h: e.scrollHeight, c: e.clientHeight }); side.removeChild(e); }
+            return out;
+        });
+        rep.msgFit = fit;
+        if (!fit || fit.some(x => x.h > x.c + 1)) fail(name + ': надпись слева обрезана (' + JSON.stringify(fit) + ')');
         await x6('бочонок, 6 карточек', () => { const s = window.BSStream._loto.cur().bs, l = []; for (let i = 0; i < 12; i++) { s.unguard(); const a = performance.now(); s.key('ok'); void document.body.offsetHeight; getComputedStyle(document.querySelector('.bs-lt__keg')).transform; l.push(performance.now() - a); } l.sort((x, y) => x - y); return { med: +l[6].toFixed(2), max: +l[11].toFixed(2) }; });
         // «Квартира»: у карточки без закрытых строк — строка, где не хватает двух и больше: тянем все, кроме последнего
         S = await scr();
@@ -4347,9 +4364,17 @@ async function lotoSmoke(width) {
         if (!menuOk || (await scr()).ph !== 'play') fail(name + ': «Назад» — нет меню или «Продолжить» не вернуло в игру');
         // доиграть до «Лото!»
         for (let i = 0; i < 100 && !(await scr()).over; i++) await k('ok');
-        await k('ok');                                            // ОК после «Лото!» — сразу итоги
+        await k('ok');                                            // ОК, пока на экране приз «Лото!», — ничего (ревью 1, L2): итоги сами через 2,6 с
+        const keep = await scr();
+        if (keep.ph !== 'play') fail(name + ': ОК во время надписи «Лото!» сразу открыл итоги (' + keep.ph + ')');
         S = await until(async () => { const s = await scr(); return s && s.ph === 'final' ? s : null; }, 4000);
         if (!S || !S.pl.some(p => p.loto && p.s >= 3)) fail(name + ': «Лото!» — нет итогов или победителя (' + JSON.stringify(S && { ph: S.ph, s: S.pl.map(p => p.s) }) + ')');
+        if (S) {                                                  // ОК сразу на итогах (тянули бочонок в ритме) — итоги остаются
+            await page.keyboard.press('Enter'); await page.waitForTimeout(120);
+            const fin = await scr();
+            rep.steps.push({ finalOk: fin.ph });
+            if (fin.ph !== 'final' || !fin.pl.some(p => p.loto)) fail(name + ': ОК сразу на итогах начал новую партию (' + fin.ph + ')');
+        }
         await page.waitForTimeout(900);
         await budget('итоги, 6 карточек');
         const pod = await page.evaluate(() => [...document.querySelectorAll('.bs-lt__pd')].filter(e => getComputedStyle(e).display !== 'none').map(e => e.querySelector('.bs-lt__pn').textContent + ':' + e.querySelector('.bs-lt__ps').textContent));
@@ -4375,12 +4400,53 @@ async function lotoSmoke(width) {
             if (n !== 6 || mode !== 'short') continue;
             // «Ещё партию» — те же имена, новые карточки
             const names0 = S.pl.map(p => p.n).join();
-            await page.waitForTimeout(800);                       // ОК быстрее 700 мс после последнего бочонка — двойное нажатие, его не берём
+            await page.waitForTimeout(2300);                      // на итогах ОК — не раньше 2 с (ревью 1, L2: итоги не пропускаются ритмичным ОК)
             await page.keyboard.press('Enter'); await page.waitForTimeout(300);
             const S2 = await scr();
             if (S2.ph !== 'play' || S2.pl.map(p => p.n).join() !== names0 || S2.drawn !== 0) fail(name + ': «Ещё партию» — не те же имена или не новая партия');
         }
         if (width === 1280) await page.evaluate(() => { const s = window.BSStream._loto.cur().bs; s.key('back'); s.pick('new'); });
+        // ---- ревью 1, L3: раздача и ▲ с призом — тоже при CPU ×6 (раньше мерили только лобби и бочонок); звук готовится после
+        // первого кадра экрана, не в первом нажатии; L3 (выход): «Лото» снова сразу после выхода — звук не на паузе ----
+        const x6n = async (what, code, soft) => {   // soft — не провал, а предупреждение (переход экрана раз в партию)
+            const cdp = await ctx.newCDPSession(page);
+            await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+            const tm = await page.evaluate(code);
+            await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+            await cdp.detach();
+            rep['x6 ' + what] = tm;
+            if (!tm || !tm.n) fail(name + ': ' + what + ' — замер не вышел (' + JSON.stringify(tm) + ')');
+            else if (tm.med > 16) (soft ? t => report.warnings.push(t) : fail)(name + ': ' + what + ' — ' + tm.med + ' мс при CPU ×6 (нужно ≤ 16; макс ' + tm.max + ')');
+            return tm;
+        };
+        const toLobbyNow = () => page.evaluate(() => { const s = window.BSStream._loto.cur().bs, st = s.state(); if (st.ph === 'final') s.key('back'); else if (st.ph === 'play') { s.key('back'); s.pick('new'); } });
+        await toLobbyNow();
+        await x6n('раздача («Раздать карточки», 6 карточек)', () => { const s = window.BSStream._loto.cur().bs, l = [];
+            for (let i = 0; i < 6; i++) { const st = s.state(); if (st.ph === 'final') s.key('back'); else if (st.ph === 'play') { s.key('back'); s.pick('new'); }
+                s.cfg({ n: 6, mode: 'normal' }); s.unguard(); void document.body.offsetHeight;
+                const a = performance.now(); s.key('ok'); void document.body.offsetHeight; l.push(performance.now() - a); }
+            l.sort((x, y) => x - y); return { med: +l[l.length >> 1].toFixed(2), max: +l[l.length - 1].toFixed(2), n: l.length }; }, true);   // переход экрана раз в партию: первая раскладка 6 карточек (90 крупных чисел) — предупреждение, не провал (ревью 1, L3)
+        await x6n('▲ «Крикнули!» с призом «Строка!», 6 карточек', () => { const s = window.BSStream._loto.cur().bs, l = [];
+            for (let i = 0; i < 8; i++) { const st = s.state(); if (st.ph === 'final') s.key('back'); else if (st.ph === 'play') { s.key('back'); s.pick('new'); }
+                s.cfg({ n: 6, mode: 'normal' }); s.unguard(); s.key('ok');
+                const row = s.state().pl[i % 6].card[i % 3]; s.stack(row);
+                for (let j = 0; j < row.length; j++) { s.unguard(); s.key('ok'); if (s.state().riddle) { s.unguard(); s.key('ok'); } }
+                if (s.state().pend !== 'line') continue;
+                void document.body.offsetHeight;
+                const a = performance.now(); s.key('up'); void document.body.offsetHeight; l.push(performance.now() - a); }
+            l.sort((x, y) => x - y); return { med: +(l[l.length >> 1] || 0).toFixed(2), max: +(l[l.length - 1] || 0).toFixed(2), n: l.length }; });
+        await page.waitForTimeout(300);
+        await toLobbyNow();
+        await page.evaluate(() => window.BSStream._loto.cur().bs.key('back'));   // «Назад» из лобби — выход
+        await page.waitForTimeout(60);                            // меньше 200 мс: ядро уберёт старый экран уже после старта нового
+        await page.evaluate(() => window.BSStream._loto.open());
+        const reo = !!(await until(async () => { const s = await scr(); return s && s.ph === 'lobby'; }, 8000));
+        await page.waitForTimeout(700);                           // первый кадр и звук (LT_AC_MS)
+        const snd = await page.evaluate(() => { const z = window.BSStream._state && window.BSStream._state.qz, c = window.BSStream._loto.cur(); if (c) c.bs.chimes(() => false); return { paused: z ? z.paused : null, mine: !!z && !!c && z.screen === c }; });
+        rep.steps.push({ reopen: snd });
+        if (!reo || snd.paused !== false || !snd.mine) fail(name + ': «Лото» снова сразу после выхода — звук на паузе или экран не свой (' + JSON.stringify({ reo, snd }) + ')');
+        await x6n('первое ←/→ в лобби после открытия (звук готов заранее)', () => { const s = window.BSStream._loto.cur().bs; for (let i = 0; i < 10; i++) s.key('up');
+            void document.body.offsetHeight; const a = performance.now(); s.key(s.state().n > 2 ? 'left' : 'right'); void document.body.offsetHeight; const d = +(performance.now() - a).toFixed(2); return { med: d, max: d, n: 1 }; });
         // «Назад» из лобби — выход, экран убран
         await page.evaluate(() => { const s = window.BSStream._loto.cur().bs, st = s.state(); if (st.ph === 'final') s.key('back'); else if (st.ph === 'play') { s.key('back'); s.pick('new'); } });
         await page.keyboard.press('Backspace'); await page.waitForTimeout(800);
@@ -4390,9 +4456,60 @@ async function lotoSmoke(width) {
         await ctx.close().catch(() => {});
     }
 }
+/* «Лото» по устройствам (ревью 1, L1): играть можно только пультом или клавиатурой. Телефон (касание, 390×844) — «Лото» нет: ни
+ * вида в капсуле «Нового года», ни раздела; ядро открывает его первым экраном — на главную. Компьютер (мышь, 1920) — есть,
+ * подсказки клавиатуры (Enter, ↑, Esc — не «ОК», «▲», «Назад», «пульт»). userAgent и касание — свои у контекста (BS_UA=tv их
+ * не меняет). В --loto-only без --loto-w. */
+async function lotoDevices() {
+    const D = [
+        { id: 'phone', name: '«Лото», телефон 390×844', want: false, o: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
+            userAgent: 'Mozilla/5.0 (Linux; Android 14; SM-S921B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36' } },
+        { id: 'pc', name: '«Лото», компьютер 1920×1080', want: true, o: { viewport: { width: 1920, height: 1080 },
+            userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' } }
+    ];
+    for (const d of D) {
+        const rep = report['loto_dev_' + d.id] = {}, name = d.name;
+        const ctx = await browser.newContext(Object.assign({ locale: 'ru-RU' }, d.o)), page = await ctx.newPage();
+        page.on('pageerror', e => { const st = String(e.stack || e.message); if (OURS.test(st)) report.ourErrors.push(st.split('\n').slice(0, 3).join(' | ')); });
+        page.on('console', m => { if (m.type() === 'error' && OURS.test((m.location() || {}).url || '')) report.ourErrors.push(m.text().slice(0, 300)); });
+        try {
+            await page.addInitScript(() => { try {
+                if (sessionStorage.getItem('bs_loto_dev')) return;
+                sessionStorage.setItem('bs_loto_dev', '1');
+                const ls = { bs_gh_update: 'false', bs_look_asked: '1', bs_home_style: 'stream', bs_svc_mig1: '1', bs_svc_mig2: '1', bs_svc_tab: 'ny', bs_svc_mine: JSON.stringify(['netflix', 'ny', 'sec_loto']) };
+                for (const k in ls) localStorage.setItem(k, ls[k]);
+            } catch (e) {} });
+            await page.goto(base + 'index.html');
+            const up = await page.waitForFunction(() => !!window.Lampa && !!window.BSStream && !!window.BSStream._loto && !!window.appready, null, { timeout: 90000 }).then(() => true, () => false);
+            if (!up) { fail(name + ': Lampa не загрузилась за 90 с'); continue; }
+            const home = await page.waitForFunction(() => { const a = document.querySelector('.activity--active'); return !!a && !!a.querySelector('.bs-tab[data-tab="sub:clip"]'); }, null, { timeout: 60000 }).then(() => true, () => false);
+            const st = await page.evaluate(() => ({ on: window.BSStream._loto.on(), tab: !!document.querySelector('.activity--active .bs-tab[data-tab="sub:loto"]'),
+                sec: window.BSStream._svc.secList().map(c => c.id).indexOf('sec_loto') >= 0, tv: !!(window.BSDevice && BSDevice.tv()) }));
+            rep.home = home; rep.st = st;
+            if (!home) fail(name + ': главная «Новый год» с капсулой видов не появилась за 60 с');
+            if (st.on !== d.want || (home && st.tab !== d.want) || st.sec !== d.want) fail(name + ': «Лото» ' + (d.want ? 'нет, а должно быть' : 'есть, а играть нечем') + ' (' + JSON.stringify(st) + ')');
+            // ядро открывает «Лото» первым экраном (последнее место, ссылка ?component=bs_loto)
+            await page.evaluate(() => Lampa.Activity.push({ url: '', title: 'Лото', component: 'bs_loto', page: 1 }));
+            await page.waitForTimeout(1500);
+            const r = await page.evaluate(() => { const q = c => (document.querySelector('.activity--active .bs-lt ' + c) || {}).textContent || '';
+                return { lt: !!document.querySelector('.activity--active .bs-lt'), comp: (Lampa.Activity.active() || {}).component, hint: q('.bs-lt__hint'), sub: q('.bs-lt__sub'), rules: q('.bs-lt__rules') }; });
+            rep.open = r;
+            if (!d.want && (r.lt || r.comp === 'bs_loto')) fail(name + ': первым экраном открылось «Лото» — должно уйти на главную (' + JSON.stringify(r) + ')');
+            if (d.want) {
+                const all = [r.hint, r.sub, r.rules].join(' | ');
+                const ok = r.lt && /Enter — раздать карточки/.test(r.hint) && /Esc — выйти/.test(r.hint) && /клавиатур/.test(r.sub) && /Enter — тянуть бочонок/.test(r.rules) &&
+                    !/(^|[^А-Яа-яЁё])ОК(?![А-Яа-яЁё])|▲|Назад|пульт|елевизор/.test(all);
+                if (!ok) fail(name + ': подсказки не клавиатуры (' + JSON.stringify(r) + ')');
+            }
+        } finally {
+            await ctx.close().catch(() => {});
+        }
+    }
+}
 const LOTO_W = (() => { const i = process.argv.indexOf('--loto-w'); return i > 0 ? +process.argv[i + 1] || 0 : 0; })();   // --loto-only --loto-w 1280: одна ширина
 if (process.argv.includes('--loto-only')) {
     for (const w of [1920, 1280]) { if (LOTO_W && w !== LOTO_W) continue; try { await lotoSmoke(w); } catch (e) { fail('«Лото» ' + w + ': проверка упала: ' + e.message); } }
+    if (!LOTO_W) { try { await lotoDevices(); } catch (e) { fail('«Лото» по устройствам: проверка упала: ' + e.message); } }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length + ' — ' + report.ourErrors.slice(0, 3).join(' || '));
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }

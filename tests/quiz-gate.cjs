@@ -99,7 +99,8 @@ function mk(opt) {
     opt = opt || {};
     const store = Object.assign({ bs_home_style: 'stream', bs_stream_topnav: 'false', bs_look_asked: '1', bs_svc_mig1: '1', bs_svc_mig2: '1' }, opt.store || {});
     const calls = { comp: {}, replace: [], push: [], back: 0, xhr: [], reqs: [], tizen: 0, noty: [] };
-    const timers = [];
+    const timers = [], gone = new Set();
+    let tid = 0;
     const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
     const root = new El('html'), body = new El('body'), head = new El('head');
     root.appendChild(head); root.appendChild(body);
@@ -138,7 +139,8 @@ function mk(opt) {
     };
     const ctx = { console: process.env.DBG ? console : { log() {} }, Date, Math, JSON, String, Object, Array, Number, RegExp, Error, parseInt, parseFloat, isNaN,
         Image: function () { this.src = ''; }, XMLHttpRequest,
-        setTimeout: (f) => { timers.push(f); return timers.length; }, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
+        // clearTimeout — настоящий: отменённый таймер flush не запускает (tests/loto.cjs: итоги не идут за чужим экраном)
+        setTimeout: (f) => { const id = ++tid, w = () => f(); w.id = id; timers.push(w); return id; }, clearTimeout: id => { if (id) gone.add(id); }, setInterval: () => 0, clearInterval() {},
         addEventListener() {}, removeEventListener() {},
         navigator: { userAgent: opt.ua || 'test' }, localStorage: ls, document, $, Navigator: { canmove: () => false, move() {} }, Lampa };
     ctx.window = ctx; ctx.appready = true; ctx.innerWidth = 1920; ctx.innerHeight = 1080;
@@ -160,7 +162,7 @@ function mk(opt) {
     }
     vm.createContext(ctx);
     vm.runInContext(['bsdevice.js', 'bsstream.js', 'bsstyle.js'].map(f => fs.readFileSync(path.join(SRC, f), 'utf8')).join(';\n') + ';this.M=BSStream;this.Y=BSStyle;', ctx);
-    const flush = () => { for (let i = 0; i < 20 && timers.length; i++) timers.splice(0).forEach(f => { try { f(); } catch (e) { calls.timerErr = (calls.timerErr || 0) + 1; } }); };
+    const flush = () => { for (let i = 0; i < 20 && timers.length; i++) timers.splice(0).forEach(f => { if (gone.has(f.id)) return; try { f(); } catch (e) { calls.timerErr = (calls.timerErr || 0) + 1; } }); };
     const x = { M: ctx.M, Y: ctx.Y, ctx, store, calls, stack, document, body, flush, timers };
     let err = null;
     try { x.Y.start(); x.M.start(); } catch (e) { err = e; }

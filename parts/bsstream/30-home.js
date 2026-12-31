@@ -11,7 +11,7 @@
             L.Component.add(C_SRC, SourceScreen);
             L.Component.add(C_KAR, KaraokeScreen);
             L.Component.add(C_QZ, QuizComp);                         // «Викторина» (78-quiz.js): где её не видно — первым экраном не открывается
-            L.Component.add(C_LT, LotoComp);                         // «Лото» (79-loto.js): выключено (bs_loto = false) — первым экраном не открывается
+            L.Component.add(C_LT, LotoComp);                         // «Лото» (79-loto.js): выключено или телефон/планшет — первым экраном не открывается
             if (ytAvail()) L.Component.add(C_YT, YoutubeScreen);     // «YouTube» с переводом — только на ТВ Samsung
         }
         if (L.Api && L.Api.sources && !L.Api.sources[NP]) L.Api.sources[NP] = npSource();
