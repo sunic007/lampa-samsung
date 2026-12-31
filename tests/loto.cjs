@@ -24,6 +24,30 @@ const dec = n => (n === 90 ? 8 : Math.floor(n / 10));
 const NY_SUBS = 'sub:movie,sub:tv,sub:music,sub:clip';
 const subs = k => k.filter(s => /^sub:/.test(s)).join();
 
+/* Устройства (ревью 1, L1): играть можно только пультом (ТВ, приставка) или клавиатурой (компьютер) — экрана касанием у лото
+ * нет. media({hover, pointer}) — matchMedia этого устройства: '(hover: hover) and (pointer: fine)' и подобные запросы. */
+const media = f => q => q.split(',').some(alt => { const l = alt.match(/\([\w-]+:\s*[\w-]+\)/g) || []; return l.length > 0 && l.every(x => { const m = /\(([\w-]+):\s*([\w-]+)\)/.exec(x); return f[m[1]] === m[2]; }); });
+const UA_WIN = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const UA_PHONE = 'Mozilla/5.0 (Linux; Android 14; SM-S921B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+const UA_TAB = 'Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const UA_IPAD = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+const MOUSE = media({ hover: 'hover', pointer: 'fine' }), FINGER = media({ hover: 'none', pointer: 'coarse' });
+const DEV = {
+    tv: { tizen: '2.4.100' },                                              // наш пакет на ТВ Samsung — пульт
+    atv: { android: true },                                                // Android-плагин на приставке без сенсора — пульт
+    pc: { ua: UA_WIN, w: 1920, h: 1080, mm: MOUSE },                       // компьютер: мышь и клавиатура
+    pcSmall: { ua: UA_WIN, w: 1200, h: 800, mm: MOUSE },                   // окно компьютера 1025–1280 px (phoneLook там тоже true)
+    phone: { ua: UA_PHONE, w: 390, h: 844, touch: true, mm: FINGER },      // телефон: сайт sunic.stream/lampa в браузере
+    plugPhone: { android: true, ua: UA_PHONE, w: 390, h: 844, touch: true, mm: FINGER },   // Android-плагин на телефоне
+    tablet: { ua: UA_TAB, w: 1280, h: 800, touch: true, mm: FINGER },      // планшет
+    ipad: { ua: UA_IPAD, w: 1366, h: 1024, touch: true, mm: FINGER }       // iPad Pro в альбомной: ядро и phoneLook считают его «ТВ»
+};
+const dev = (d, o) => Object.assign({}, DEV[d], o || {});
+/** Часы проверки: Date.now песочницы — тот же Date (ctx.Date), двигаем вручную; done() — вернуть настоящие. */
+function clock() { const real = Date.now; let T = real(); Date.now = () => T; return { go: ms => { T += ms; }, done: () => { Date.now = real; } }; }
+const RU = '[А-Яа-яЁё]';
+const word = w => new RegExp('(^|[^А-Яа-яЁё])' + w + '(?!' + RU + ')');
+
 function run(t) {
     const x = mk({});
     const L = x.M && x.M._loto;
@@ -172,12 +196,24 @@ function run(t) {
         return { y, ny, ids, sub: ny.keys.indexOf('sub:loto') >= 0, tab: ny.keys.indexOf('tab:sec_loto') >= 0, sec: ids.indexOf('sec_loto') >= 0, errs: [y.startErr, ny.err, err].filter(Boolean).map(e => String(e.message)) };
     };
     const why = r => ' (вкладки ' + r.ny.keys.join(',') + ', разделы ' + r.ids.join(',') + ', ошибки ' + JSON.stringify(r.errs) + ')';
-    for (const [opt, label] of [[{}, 'браузер (нет tizen)'], [{ tizen: '2.4.30' }, 'пакет 2.4.30'], [{ tizen: '2.4.99' }, 'пакет 2.4.99'], [{ android: true }, 'Android-плагин']]) {
+    for (const [opt, label] of [[DEV.pc, 'компьютер (браузер, мышь и клавиатура)'], [{ tizen: '2.4.30' }, 'пакет 2.4.30'], [{ tizen: '2.4.99' }, 'пакет 2.4.99'], [{ android: true }, 'Android-плагин на приставке']]) {
         const r = seen(opt);
         t('лото: ' + label + ' — «Лото» есть: вид в капсуле «Нового года», раздел sec_loto, сохранённая вкладка' + why(r), r.sub && r.tab && r.sec && !r.errs.length);
     }
+    // ревью 1, L1: телефон и планшет — экрана касанием у лото нет (все клавиши — пульт), подсказки про пульт там неправда
+    // (правило 17): «Лото» видно только там, где есть пульт (BSDevice.tv()) или клавиатура с мышью (desktopHome)
+    for (const [d, label] of [['tv', 'ТВ Samsung (наш пакет 2.4.100)'], ['atv', 'Android-плагин на приставке (пульт, без сенсора)'], ['pc', 'компьютер 1920 (мышь и клавиатура)'], ['pcSmall', 'окно компьютера 1200 px (мышь)']]) {
+        const r = seen(DEV[d]);
+        t('лото, устройство: ' + label + ' — «Лото» есть (вид в капсуле, раздел, сохранённая вкладка, L.on())' + why(r), r.sub && r.tab && r.sec && !r.errs.length && r.y.M._loto.on() === true);
+    }
+    for (const [d, label] of [['phone', 'телефон 390×844 (сайт в браузере)'], ['plugPhone', 'Android-плагин на телефоне'], ['tablet', 'планшет 1280×800'], ['ipad', 'iPad Pro 1366×1024 в альбомной']]) {
+        const r = seen(DEV[d]);
+        t('лото, устройство (ревью 1, L1): ' + label + ' — касанием играть нечем: «Лото» нет — ни вида в капсуле, ни раздела, ни сохранённой вкладки, L.on() = false' + why(r),
+            !r.sub && !r.tab && !r.sec && !r.errs.length && r.y.M._loto.on() === false);
+        t('лото, устройство (ревью 1, L1): ' + label + ' — остальная капсула «Нового года» на месте' + why(r), subs(r.ny.keys) === NY_SUBS);
+    }
     {
-        const a = seen({}), b = seen({ tizen: '2.4.99' });
+        const a = seen(DEV.pc), b = seen({ tizen: '2.4.99' });
         t('лото: в капсуле «Нового года» «Лото» — последним; без «Викторины» сразу после «Клипов»' + why(a), subs(a.ny.keys) === NY_SUBS + ',sub:loto');
         t('лото: с «Викториной» (пакет 2.4.99) — сразу после неё' + why(b), subs(b.ny.keys) === NY_SUBS + ',sub:quiz,sub:loto');
         const ids = a.ids;
@@ -192,16 +228,17 @@ function run(t) {
         t('лото, выключатель: остальная капсула как была (браузер — без «Викторины», 2.4.99 — с ней)', subs(r.ny.keys) === NY_SUBS && subs(r2.ny.keys) === NY_SUBS + ',sub:quiz');
     }
     for (const v of ['true', '1', '', 'FALSE']) {
-        const r = seen({ store: { bs_loto: v } });
+        const r = seen(dev('pc', { store: { bs_loto: v } }));
         t('лото, выключатель: другое значение («' + v + '») — как без него, «Лото» есть', r.sub && r.sec && r.tab);
     }
     {
         const coll = o => { const y = mk(o || {}); let err = null; try { y.M._svc.pick(); } catch (e) { err = e; } return { err, ids: y.body.querySelectorAll('.bs-svp__t--coll').map(e => e.getAttribute('data-svc')) }; };
-        const a = coll(), b = coll({ store: { bs_loto: 'false' } });
+        const a = coll(DEV.pc), b = coll(dev('pc', { store: { bs_loto: 'false' } })), c = coll(DEV.phone);
         t('лото: в окне «Мои сервисы» «Лото» — плиткой в «Подборках» (можно отметить), последней (' + a.ids.join() + (a.err ? ', ' + a.err.message : '') + ')', !a.err && a.ids[a.ids.length - 1] === 'sec_loto');
         t('лото, выключатель: в окне «Мои сервисы» плитки «Лото» нет (' + b.ids.join() + ')', !b.err && b.ids.length > 0 && b.ids.indexOf('sec_loto') < 0);
+        t('лото, телефон (ревью 1, L1): в окне «Мои сервисы» плитки «Лото» нет (' + c.ids.join() + (c.err ? ', ' + c.err.message : '') + ')', !c.err && c.ids.length > 0 && c.ids.indexOf('sec_loto') < 0);
     }
-    t('лото: L.on() — выключатель', (() => { const a = mk({ store: { bs_loto: 'false' } }), b = mk({}); return a.M._loto.on() === false && b.M._loto.on() === true; })());
+    t('лото: L.on() — выключатель', (() => { const a = mk(dev('pc', { store: { bs_loto: 'false' } })), b = mk(DEV.pc); return a.M._loto.on() === false && b.M._loto.on() === true; })());
 
     /* ---- 9. экран ---- */
     function screen(opt, stack) {
@@ -221,7 +258,7 @@ function run(t) {
         return r;
     }
     {
-        const r = screen({});
+        const r = screen(DEV.tv);
         t('лото, экран: зарегистрирован у ядра (bs_loto)', r.reg);
         t('лото, экран: ядро открыло «Лото» первым экраном запуска (последнее место) — свежее лобби, без ошибок', r.real && !r.err && !!r.c.bs && r.c.bs.state().ph === 'lobby' && r.y.calls.replace.length === 0);
         t('лото, экран: без запросов в сеть (ни quiz.json, ни служба, ни ntfy)', r.y.calls.xhr.length === 0 && r.y.calls.reqs.length === 0);
@@ -272,6 +309,80 @@ function run(t) {
     {
         const r = screen({ store: { bs_loto: 'false' } });
         t('лото, выключатель: ядро открывает «Лото» первым экраном — не игра, на главную', r.reg && !r.real && !r.err && r.y.calls.replace.length === 1 && r.y.calls.replace[0].o.component === 'main');
+    }
+    for (const d of ['phone', 'plugPhone', 'tablet']) {
+        const r = screen(DEV[d]);
+        t('лото, ' + d + ' (ревью 1, L1): ядро открывает «Лото» первым экраном (последнее место, ссылка) — не игра, на главную', r.reg && !r.real && !r.err && r.y.calls.replace.length === 1 && r.y.calls.replace[0].o.component === 'main');
+    }
+    /* ---- 10. подсказки — правда для устройства (ревью 1, L1; правило 17): ТВ — пульт, компьютер — клавиатура ---- */
+    {
+        const pass = d => {
+            const r = screen(DEV[d]), o = { err: r.err, real: r.real };
+            if (!r.real) return o;
+            const s = r.c.bs, q = c => (r.html.querySelector(c) || { textContent: '' }).textContent;
+            s.fast(0); s.chimes(() => false);
+            o.lobby = q('.bs-lt__hint'); o.sub = q('.bs-lt__sub'); o.rules = q('.bs-lt__rules'); o.all = r.html.textContent;
+            s.key('up'); o.rows = q('.bs-lt__hint'); s.key('down');
+            s.cfg({ n: 2, mode: 'short' }); s.unguard(); s.key('ok');
+            o.play = q('.bs-lt__hint'); o.msg = q('.bs-lt__msg'); o.nick = q('.bs-lt__nick');
+            for (let i = 0; i < 150 && !s.state().over; i++) { s.unguard(); s.key('ok'); }
+            s.unguard(); s.key('ok'); r.y.flush();
+            o.ph = s.state().ph; o.fin = q('.bs-lt__hint');
+            return o;
+        };
+        const tv = pass('tv'), pc = pass('pc');
+        const J = o => JSON.stringify(o && { lobby: o.lobby, rows: o.rows, play: o.play, fin: o.fin, sub: o.sub, msg: o.msg, nick: o.nick, ph: o.ph, err: o.err && String(o.err.message) });
+        t('лото, ТВ: подсказки пульта — «ОК — раздать карточки», «◀ ▶ — изменить · ▲ ▼ — строка», «ОК — тянуть бочонок · ▲ — «Крикнули!» · Назад — меню», «Только телевизор и пульт» (' + J(tv) + ')',
+            tv.real && !tv.err && /ОК — раздать карточки/.test(tv.lobby) && /Назад — выйти/.test(tv.lobby) && /◀ ▶ — изменить · ▲ ▼ — строка/.test(tv.rows) &&
+            /ОК — тянуть бочонок · ▲ — «Крикнули!» · Назад — меню/.test(tv.play) && /Только телевизор и пульт/.test(tv.sub) && /ОК — тянуть бочонок/.test(tv.rules) && /▲/.test(tv.rules) &&
+            /тяните первый бочонок — ОК/.test(tv.msg) && tv.ph === 'final' && /ОК — дальше · Назад — к игрокам/.test(tv.fin));
+        t('лото, компьютер (ревью 1, L1): подсказки клавиатуры — Enter, ←/→, ↑/↓, Esc; нет «ОК», «▲», «Назад», «пульт», «телевизор» (' + J(pc) + ')',
+            pc.real && !pc.err && /Enter — раздать карточки/.test(pc.lobby) && /Esc — выйти/.test(pc.lobby) && /← → — изменить · ↑ ↓ — строка/.test(pc.rows) &&
+            /Enter — тянуть бочонок · ↑ — «Крикнули!» · Esc — меню/.test(pc.play) && /клавиатур/.test(pc.sub) && /Enter — тянуть бочонок/.test(pc.rules) && /↑/.test(pc.rules) &&
+            /тяните первый бочонок — Enter/.test(pc.msg) && pc.ph === 'final' && /Enter — дальше · Esc — к игрокам/.test(pc.fin) &&
+            ![pc.lobby, pc.rows, pc.play, pc.fin, pc.msg, pc.nick, pc.sub, pc.rules].some(x => word('ОК').test(x) || /▲|▼|◀|▶|Назад|пульт|елевизор/.test(x)) &&
+            // весь экран лобби: значения строк «◀ 4 ▶» — стрелки-украшения у значения (меняются ← →), их не считаем
+            !(word('ОК').test(pc.all) || /▲|▼|Назад|пульт|елевизор/.test(pc.all.replace(/◀ [^◀▶]+ ▶/g, ''))));
+    }
+    /* ---- 11. итоги не пропускаются ритмичным ОК (ревью 1, L2) ---- */
+    // ребёнок тянет бочонки, нажимая ОК раз в секунду, и не кричит: ОК после «Лото!» не должен сразу открыть итоги, а следующий —
+    // начать новую партию (конфеты пропали бы, итогов никто не видел). Надпись приза — до итогов (2,6 с), на итогах ОК — не раньше 2 с.
+    const toLoto = (r, c) => { const s = r.c.bs; s.fast(0); s.chimes(() => false); s.cfg({ n: 2, mode: 'normal' }); s.key('ok'); let i = 0; while (s.state().pend !== 'loto' && !s.state().over && i++ < 150) { c.go(1000); s.key('ok'); } return s.state().pend === 'loto'; };
+    {
+        const c = clock();
+        try {
+            const r = screen(DEV.tv), s = r.c && r.c.bs;
+            const ready = !!s && toLoto(r, c);
+            c.go(1000); s.key('ok');                              // ОК без крика: «Лото!» засчитал Дед Мороз — партия окончена, надпись приза
+            const a = s.state();
+            c.go(1000); s.key('ok');                              // ещё ОК через секунду — надпись приза держится
+            const b = s.state();
+            c.go(1600); r.y.flush();                              // 2,6 с — итоги по таймеру
+            const f = s.state();
+            c.go(300); s.key('ok');                               // ОК сразу после итогов
+            c.go(1000); s.key('ok');                              // и через секунду
+            const g = s.state();
+            c.go(1000); s.key('ok');                              // на итогах больше 2 с — «Ещё партию»
+            const h = s.state();
+            const J = x => JSON.stringify(x && { ph: x.ph, over: x.over, msg: x.msg, s: x.pl.map(p => p.s), drawn: x.drawn });
+            t('лото, итоги (ревью 1, L2): ритмичный ОК без крика после «Лото!» — надпись приза держится до итогов (2,6 с), ОК на итогах раньше 2 с не начинает новую партию, конфеты на месте (' + [a, b, f, g, h].map(J).join(' → ') + ')',
+                ready && a.ph === 'play' && a.over && /^Лото!/.test(a.msg) && b.ph === 'play' && /^Лото!/.test(b.msg) && f.ph === 'final' && g.ph === 'final' && g.pl.some(p => p.loto && p.s >= 3) && h.ph === 'play' && h.drawn === 0);
+        } finally { c.done(); }
+    }
+    {
+        const c = clock();
+        try {
+            const r = screen(DEV.tv), s = r.c && r.c.bs;
+            const ready = !!s && toLoto(r, c);
+            c.go(5000); s.key('up');                              // ▲ «Крикнули!» — «Лото!» +3 и бонус, партия окончена
+            const a = s.state();
+            c.go(2600); r.y.flush();                              // итоги — по таймеру через 2,6 с
+            const f = s.state();
+            c.go(100); s.key('ok');                               // ОК в тот же миг (хотели тянуть бочонок)
+            const g = s.state();
+            t('лото, итоги (ревью 1, L2): «Лото!» по крику, итоги по таймеру — ОК в тот же миг новую партию не начинает (' + JSON.stringify([a.ph, a.over, f.ph, g.ph, g.pl.map(p => p.s)]) + ')',
+                ready && a.ph === 'play' && a.over && f.ph === 'final' && g.ph === 'final' && g.pl.some(p => p.loto && p.s >= 4));
+        } finally { c.done(); }
     }
     {
         const s = fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8');

@@ -37,6 +37,9 @@ El.prototype.cloneNode = function (deep) { const c = new El(this.tagName); c.cla
     if (deep) this.children.forEach(x => { if (x instanceof El) c.appendChild(x.cloneNode(true)); }); return c; };
 El.prototype.all = function () { const out = []; const walk = e => e.children.forEach(c => { if (c instanceof El) { out.push(c); walk(c); } }); walk(this); return out; };
 El.prototype.contains = function (x) { for (let p = x; p; p = p.parentNode) if (p === this) return true; return false; };
+// раскладка телефона и компьютера (tests/loto.cjs: opt.w/opt.mm) меряет узлы и вешает обработчики — в песочнице размеров нет
+El.prototype.getBoundingClientRect = function () { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; };
+El.prototype.addEventListener = function () {}; El.prototype.removeEventListener = function () {};
 const cls = e => (e.className || '').split(/\s+/).filter(Boolean);
 const one = (e, part) => {
     const nt = part.match(/^(.*):not\(\.([\w-]+)\)$/);
@@ -90,7 +93,8 @@ const mkJq = (document) => {
  *            'getter' (сам tizen бросает при чтении), объект appInfo ({ version: '3.0.0', packageId: 'XYZ', id: 'XYZ.Other' });
  *            нет — браузер / MSX / Android без tizen.
  * opt.android — Android-плагин (BS_ANDROID); opt.site — страница сайта sunic.stream/lampa (BS_SITE_VERSION, её ставит
- * .github/msx/site/lampa/index.php); opt.ua — userAgent; opt.store — localStorage; opt.stack — история экранов ядра. ---- */
+ * .github/msx/site/lampa/index.php); opt.ua — userAgent; opt.store — localStorage; opt.stack — история экранов ядра;
+ * opt.w, opt.h, opt.touch, opt.mm — окно, сенсор и matchMedia (телефон, планшет, компьютер — tests/loto.cjs). ---- */
 function mk(opt) {
     opt = opt || {};
     const store = Object.assign({ bs_home_style: 'stream', bs_stream_topnav: 'false', bs_look_asked: '1', bs_svc_mig1: '1', bs_svc_mig2: '1' }, opt.store || {});
@@ -138,6 +142,11 @@ function mk(opt) {
         addEventListener() {}, removeEventListener() {},
         navigator: { userAgent: opt.ua || 'test' }, localStorage: ls, document, $, Navigator: { canmove: () => false, move() {} }, Lampa };
     ctx.window = ctx; ctx.appready = true; ctx.innerWidth = 1920; ctx.innerHeight = 1080;
+    // устройство (tests/loto.cjs): opt.w/opt.h — окно; opt.touch — сенсор ('ontouchstart', maxTouchPoints); opt.mm(запрос) —
+    // matchMedia (нет — как раньше: matchMedia в песочнице нет)
+    if (opt.w) { ctx.innerWidth = opt.w; ctx.innerHeight = opt.h || Math.round(opt.w * 9 / 16); }
+    if (opt.touch) { ctx.ontouchstart = null; ctx.navigator.maxTouchPoints = 5; }
+    if (opt.mm) ctx.matchMedia = q => ({ matches: !!opt.mm(String(q)), media: String(q), addListener() {}, removeListener() {} });
     if (opt.android) ctx.BS_ANDROID = true;
     if (opt.site) ctx.BS_SITE_VERSION = opt.site;
     const tz = opt.tizen;
