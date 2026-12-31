@@ -171,7 +171,15 @@
         this.stop = function () {};
         this.destroy = function () { gone = true; if (html.parentNode) html.parentNode.removeChild(html); };
     }
-    var LT_CUR = null;
+    var LT_CUR = null, LT_ON = null;
+    /** Класс bs-lt-on на body (под игрой спрятаны меню «Стрима» и неактивные экраны, у шапки — отступ безопасной зоны) снимает
+     *  только экран, который его поставил (LT_ON): ядро при «Назад» паузу не зовёт и убирает экран через 200 мс, а «Лото», открытое
+     *  снова раньше, уже поставило свой (ревью 2, N1). Не qz().screen: общий звук сразу после выхода может взять «Викторина» —
+     *  класс лото тогда всё равно надо снять. */
+    function lotoUnder(s, on) {
+        if (on) LT_ON = s; else if (LT_ON === s) LT_ON = null; else return;
+        try { document.body.classList[on ? 'add' : 'remove']('bs-lt-on'); } catch (e) {}
+    }
     function LotoScreen(object) {
         var self = this, html = div('bs-lt'), dead = false, E = {}, menuOpen = false, menuAct = null;
         var K = LT_KEYS[lotoTv() ? 'tv' : 'kb'];                  // подсказки: пульт ТВ или клавиатура компьютера (ревью 1, L1)
@@ -533,7 +541,7 @@
                 enter: function () { key('ok'); }, back: function () { key('back'); }
             });
             C.toggle('content');
-            try { document.body.classList.add('bs-lt-on'); } catch (e) {}
+            lotoUnder(self, true);
             window.removeEventListener('resize', onResize); window.addEventListener('resize', onResize);
             colorKeys(true);                                       // цветные кнопки не открывают «Закладки» поверх игры (L9)
             fit();
@@ -553,7 +561,7 @@
             quizHush(); quizMusicOff();
             clearInterval(timers.sv);
             colorKeys(false);
-            try { document.body.classList.remove('bs-lt-on'); } catch (e) {}
+            lotoUnder(self, false);
         };
         this.stop = function () {};
         this.destroy = function () {
@@ -562,9 +570,10 @@
             try { var sv = saver(); if (sv && sv.listener) { sv.listener.remove('start', saverStart); sv.listener.remove('stop', saverStop); } } catch (e) {}
             window.removeEventListener('resize', onResize);
             colorKeys(false);
-            try { document.body.classList.remove('bs-lt-on'); } catch (e) {}
             // ядро убирает экран через 200 мс после того, как начался предыдущий: за это время мог открыться новый экран со звуком
-            // («Лото» снова, «Викторина») — общий звук, голос и паузу трогаем, только если они ещё наши (ревью 1, L3)
+            // («Лото» снова, «Викторина») — класс на body (ревью 2, N1), общий звук, голос и паузу трогаем, только если они ещё
+            // наши (ревью 1, L3)
+            lotoUnder(self, false);
             if (qz().screen === self) { quizHush(); quizMusicOff(); qz().screen = null; qz().paused = true; }
             if (LT_CUR === self) LT_CUR = null;
             if (html.parentNode) html.parentNode.removeChild(html);
