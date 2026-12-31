@@ -19086,8 +19086,8 @@ async function serviceTests() {
         t('викторина, задания: таймер timers.tk снимает clearAll; пауза — «Продолжить» возвращает задание; this.start знает фазу task; задание заранее — в конце reveal',
             /function clearAll\(\) \{[^\n]*clearTimeout\(timers\.tk\)/.test(src78) && /function resume\(\) \{[\s\S]{0,300}if \(h === 'task'\) return taskShow\(\);/.test(src78) &&
             /\/\^\(q\|rev\|board\|hold\|pause\|final\|task\)\$\/\.test\(G\.ph\)/.test(src78) && /taskPrep\(\);[^\n]*\n\s*afterVoice\(next, QZ_REV\);/.test(src78));
-        t('викторина, задания: строка лобби «Задания гостям» (‹ Вкл/Выкл ›, bs_quiz_task) после «Вопросов»; ОК защищён 1,5 с; пульс телефонам через интернет раз в 30 с',
-            /\['way', 'set', 'num', 'task', 'voice', 'vol'\]/.test(src78) && /o\.push\('set', 'num', 'task', 'voice'\)/.test(src78) && /lsSet\(QZ_TASK, quizTaskOn\(\) \? 'false' : '1'\)/.test(src78) &&
+        t('викторина, задания: строка лобби «Задания гостям» (‹ Выкл · Рулетка · Мандарин ›, bs_quiz_task) после «Вопросов»; ОК защищён 1,5 с; пульс телефонам через интернет раз в 30 с',
+            /\['way', 'set', 'num', 'task', 'voice', 'vol'\]/.test(src78) && /o\.push\('set', 'num', 'task', 'voice'\)/.test(src78) && /lsSet\(QZ_TASK, quizTaskNext\(lsGet\(QZ_TASK\), d\)\)/.test(src78) &&
             /'Задания гостям'/.test(src78) && src78.indexOf('function taskEnter') > 0 && /QZ_TASK_GUARD/.test(src78.slice(src78.indexOf('function taskEnter'), src78.indexOf('function taskEnter') + 600)) &&
             /if \(G\.net && now - G\.taskBeat > QZ_TASK_BEAT[^\n]*\) \{ G\.taskBeat = now; netPub\(netSt\(stOut\(\)\)\); \}/.test(src78));
         // ревью 2026-12-31 (два Fable и тестер): швы в коде (поведение — в browser-smoke --quiz-only)
@@ -19111,6 +19111,9 @@ async function serviceTests() {
         t('викторина, задания (ревью ui-4): сперва 90 с, потом пульс; ближе 5 с к концу задания пульса нет (конец и так уйдёт)',
             iMax > 0 && iBeat > iMax && /QZ_TASK_MAX - \(now - t\.at\) > 5000/.test(fTick) && /join: function \(m\)/.test(src78));
     }
+    // «Горячий мандарин» (владелец 2026-12-31: «Нужно больше идей для игр кроме викторины — что ещё для гостей»): помощники и весь ход
+    // перерыва на своих часах — tests/quiz-mand.cjs
+    require('./quiz-mand.cjs')(t);
     t('викторина: новый ключ — 2 минуты после QR отказ ключа не выключает голос и не помечает модели (документация: новый ключ включается до минуты, сперва 401)',
         /function quizKeyFresh\(\) \{ var d = Date\.now\(\) - \(qz\(\)\.keyAt \|\| 0\); return d >= 0 && d < 120000; \}/.test(src78) && /Z\.keyAt = Date\.now\(\)/.test(src78)
         && /if \(qz\(\)\.keyAt === ka && quizVoiceOn\(\)\) next\(i, plainCfg\)/.test(src78) && /if \(!viaInt && ist === 0\) Z\.noInt = true;/.test(src78) && !/st !== 0 && !keyBad/.test(src78)

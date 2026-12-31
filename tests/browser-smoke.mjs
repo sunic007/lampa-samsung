@@ -369,6 +369,7 @@ async function homeStyle(style, vw, vh) {
 // --shots <папка> — ещё и снимки экранов.
 const SHOTS = (() => { const i = process.argv.indexOf('--shots'); return i > 0 ? process.argv[i + 1] : ''; })();
 // --quiz-only --quiz-net <nosvc|nobstg|kill|all>: только «Викторина» через интернет (один случай или все)
+// --quiz-mand [--quiz-w 1280]: только «Горячий мандарин» (перерыв гостям; в --quiz-only он тоже есть — на 1920 и 1280)
 const QUIZ_NET = (() => { const i = process.argv.indexOf('--quiz-net'); return i > 0 ? (process.argv[i + 1] === 'all' ? '' : process.argv[i + 1]) : null; })();
 const QUIZ_W = (() => { const i = process.argv.indexOf('--quiz-w'); return i > 0 ? +process.argv[i + 1] || 0 : 0; })();   // --quiz-only --quiz-w 1920: одна ширина, без интернета и раскладок
 // --kbd-shots <папка> — снимки экранной клавиатуры поиска «Стрима» (RU и EN, оба размера)
@@ -3376,13 +3377,16 @@ async function quizSmoke(width) {
             const okHold = () => page.evaluate(() => { const s = window.BSStream._quiz.cur(), t0 = Date.now(); window.__qzHold = 0; s.bs.enter();
                 const iv = setInterval(() => { const x = window.BSStream._quiz.cur(); if (!x || x.bs.state().ph === 'q') { window.__qzHold = Date.now() - t0; clearInterval(iv); } }, 40); });
             const dom = () => page.evaluate(() => { const g = s => { const e = document.querySelector(s); return e ? e.textContent : ''; }; return { pt: g('.bs-qz__pt'), tk: g('.bs-qz__tk'), hint: g('.bs-qz__hint'), sub: g('.bs-qz__sub') }; });
-            const row = () => page.evaluate(() => { const r = document.querySelector('.bs-qz__row.focus'), k = r && r.querySelector('.bs-qz__rk'), v = r && r.querySelector('.bs-qz__rv');
-                return { k: k ? k.textContent : '', v: v ? v.textContent : '', cut: !k || k.scrollWidth > k.clientWidth + 1, ls: localStorage.getItem('bs_quiz_task'), hint: document.querySelector('.bs-qz__hint').textContent }; });
+            const row = () => page.evaluate(() => { const r = document.querySelector('.bs-qz__row.focus'), k = r && r.querySelector('.bs-qz__rk'), v = r && r.querySelector('.bs-qz__rv'), h = document.querySelector('.bs-qz__hint');
+                return { k: k ? k.textContent : '', v: v ? v.textContent : '', cut: !k || k.scrollWidth > k.clientWidth + 1, vcut: !v || v.scrollWidth > v.clientWidth + 1, ls: localStorage.getItem('bs_quiz_task'), hint: h.textContent, hcut: h.scrollWidth > h.clientWidth + 1 }; });
             for (let i = 0; i < 12 && (await scr()).area !== 'task'; i++) await key('up');
-            const r0 = await row(); await key('right'); const r1 = await row(), ra = (await scr()).area;
-            rep.steps.push({ taskRow: [r0, r1] });
-            if (ra !== 'task' || r0.k !== 'Задания гостям' || r0.cut || r0.v !== '‹ Выкл ›' || r1.v !== '‹ Вкл ›' || r1.ls !== '1' || !/Дед Мороз даёт задания гостям/.test(r0.hint))
-                fail(name + ': строка лобби «Задания гостям» — ' + JSON.stringify({ area: ra, r0, r1 }));
+            // «Горячий мандарин» (владелец 2026-12-31): три значения по кругу — Выкл → Рулетка → Мандарин → Выкл; дальше — рулетка («1»)
+            const r0 = await row(); await key('right'); const r1 = await row(); await key('right'); const r2 = await row(); await key('right'); const r3 = await row(); await key('right'); const r4 = await row(), ra = (await scr()).area;
+            rep.steps.push({ taskRow: [r0, r1, r2, r3, r4] });
+            if (ra !== 'task' || r0.k !== 'Задания гостям' || r0.cut || r0.v !== '‹ Выкл ›' || r1.v !== '‹ Рулетка ›' || r1.ls !== '1' || r2.v !== '‹ Мандарин ›' || r2.ls !== 'mand' || r3.v !== '‹ Выкл ›' || r3.ls !== 'false' ||
+                r4.v !== '‹ Рулетка ›' || r4.ls !== '1' || [r0, r1, r2].some(r => r.vcut || r.hcut || !/ · влево и вправо — выбрать$/.test(r.hint)) ||
+                !/Дед Мороз даёт задания гостям/.test(r0.hint) || !/Рулетка выбирает гостя/.test(r1.hint) || !/Мандарин по кругу/.test(r2.hint))
+                fail(name + ': строка лобби «Задания гостям» — ' + JSON.stringify({ area: ra, r0, r1, r2, r3, r4 }));
             await budget('лобби со строкой «Задания гостям»');
             for (let i = 0; i < 12 && (await scr()).area !== 'start'; i++) await key('down');
             await page.evaluate(() => window.BSStream._quiz.voice.trace(true));   // журнал ведущего — с начала этой игры (400 записей)
@@ -3650,6 +3654,248 @@ async function quizLayout(width, height) {
         await ctx.close();
     }
 }
+/* «Горячий мандарин» (владелец 2026-12-31: «Нужно больше идей для игр кроме викторины — что ещё для гостей»): перерыв гостям в режиме
+ * «Мандарин» (строка лобби «Задания гостям», bs_quiz_task = 'mand'). Служба подменена в странице (4 игрока, «Аня» — «Ребёнок»), Gemini —
+ * заглушка: вступление ведущего на 1920 звучит 6 с — музыка всё равно не позже ~4 с. Перерыв 1: вступление → весёлый мотив по кругу
+ * (звук «running», мотив «mand-…» своей шиной, фон молчит, без отсчёта) → ОК — «Стоп! У кого мандарин?» (вспышка, мотив оборван) →
+ * влево — задание малышу (стишок; голос «У кого мандарин — …» через 0,6 с), вправо, вправо, влево — взрослому (голос — одному последнему)
+ * → ОК сразу после смены — не засчитан, через 1,6 с — всем по +200, «Всем по +200 очков!» не меньше 3,5 с → следующий вопрос; телефоны
+ * (состояния службе) весь перерыв видят таблицу. Перерыв 2: «Назад» в музыке — пауза (мотив стоп, фон обычный), «Продолжить» — музыка
+ * заново, ОК — «Стоп!», ОК — задание для всех, «Закончить» — лобби. Каждый шаг — бюджет экрана (≤ 200 узлов, текст ≥ 28/19 px,
+ * безопасная зона 5 %), подсказка не обрезана, анимации — только transform/opacity; снимки mand-*-<ширина>.png. mute — без звука и
+ * без голоса (bs_quiz_music = false, bs_quiz_voice = 0): музыка через 3 с, «Стоп!» сам по часам ТВ со вспышкой, 20 с без нажатий —
+ * задание для всех.   node tests/browser-smoke.mjs --quiz-mand [--quiz-w 1280] [--shots <папка>] (и в --quiz-only на 1920 и 1280) */
+async function quizMandSmoke(width, mute) {
+    const height = Math.round(width * 9 / 16), name = '«Горячий мандарин» ' + width + '×' + height + (mute ? ' без звука' : ''), minPx = width >= 1920 ? Math.round(28 * width / 1920) : 19;
+    const rep = report['quizMand_' + width + (mute ? '_mute' : '')] = { steps: [], dom: [] };
+    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
+    const CAT = { b: 'smoke', sets: { ny: 'Новый год и зима' }, q: [] };
+    for (let i = 1; i <= 12; i++) CAT.q.push({ id: 'mand-' + i, l: 'ru', set: 'ny', d: 1, q: 'Проверочный вопрос номер ' + i + ' про зиму и праздник?', a: ['Верный ' + i, 'Второй ' + i, 'Третий ' + i, 'Четвёртый ' + i], c: 0, x: 'Пояснение к вопросу.' });
+    const FAKE = 'AIzaSmokeFakeKey0123456789abcdefghijk', HI = 'Ого-го! Горячий мандарин! Передавайте мандарин по кругу!', STOP = 'Стоп! У кого мандарин?';
+    const tts = [], lc = s => s.charAt(0).toLowerCase() + s.slice(1);
+    const pcm = sec => Buffer.alloc(Math.round(48000 * sec)).toString('base64');   // тишина нужной длины: PCM 24 кГц, 16 бит
+    const ctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' }), page = await ctx.newPage();
+    page.on('pageerror', e => { const st = String(e.stack || e.message); if (OURS.test(st)) report.ourErrors.push(st.split('\n').slice(0, 3).join(' | ')); });
+    try {
+        await page.addInitScript(([fake, mute]) => { try {
+            const ls = { bs_gh_update: 'false', bs_look_asked: '1', bs_home_style: 'stream', bs_yt_key: fake, bs_quiz_set: 'ny', bs_quiz_n: '10', bs_quiz_task: 'mand', bs_quiz_voice: mute ? '0' : '1' };
+            if (mute) ls.bs_quiz_music = 'false';
+            for (const k in ls) localStorage.setItem(k, ls[k]);
+        } catch (e) {} }, [FAKE, !!mute]);
+        await ctx.route(/\/quiz\.json(\?|$)/, r => r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(CAT) }));
+        await ctx.route(/^https:\/\/generativelanguage\.googleapis\.com\//, r => {
+            const u = r.request().url(), b = r.request().postData() || '';
+            if (/\/models\?/.test(u)) return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ models: [{ name: 'models/gemini-smoke-flash-tts', supportedGenerationMethods: ['generateContent'] }] }) });
+            if (/tts:generateContent/.test(u)) {
+                let q = null; try { q = JSON.parse(b); } catch (e) {}
+                const text = (q && q.contents && q.contents[0] && q.contents[0].parts && q.contents[0].parts[0] && q.contents[0].parts[0].text) || '';
+                tts.push({ t: Date.now(), text });
+                return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16;codec=pcm;rate=24000', data: pcm(text === HI && width >= 1920 ? 6 : 1.2) } }] } }] }) });
+            }
+            r.fulfill({ status: 404, headers: cors, body: '{}' });
+        });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => !!window.Lampa && !!window.BSStream && !!window.BSStream._quiz && !!window.BSTelegram && !!window.appready, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return fail(name + ': Lampa не загрузилась за 90 с');
+        await page.waitForTimeout(1500);
+        const who = [{ n: 'Мадина', c: 0 }, { n: 'Тимур', c: 4 }, { n: 'Аня', c: 6, kid: true }, { n: 'Бабушка', c: 2 }];
+        await page.evaluate(who => {
+            const B = window.BSTelegram; let sent = false;
+            window.__qzSt = [];
+            B.quizReady = cb => cb(true);
+            B.quizSvc = (m, p, body, cb) => setTimeout(() => {
+                if (/^\/quiz\/start/.test(p)) return cb(200, { ok: true, port: 8902, ip: '192.168.100.123', now: Date.now(), gen: 'abcdefabcdef' });
+                if (/^\/quiz\/poll/.test(p)) { const items = sent ? [] : who.map((w, i) => ({ s: i + 1, m: { e: 'join', pid: 'p' + i + 'mandsmoke', n: w.n, c: w.c, kid: !!w.kid } })); sent = true; return cb(200, { ok: true, open: true, gen: 'abcdefabcdef', seq: who.length, now: Date.now(), items }); }
+                if (/^\/quiz\/state/.test(p) && body && body.st) window.__qzSt.push({ t: Date.now(), ph: body.st.ph });   // что видят телефоны
+                cb(200, { ok: true, now: Date.now() });
+            }, 20);
+            window.BSStream._quiz.force(true); window.BSStream._quiz.voice.trace(true); window.BSStream._quiz.open();
+        }, who);
+        const scr = () => page.evaluate(() => { const s = window.BSStream._quiz.cur(); return s && s.bs ? s.bs.state() : null; });
+        const key = k => page.evaluate(k => { const s = window.BSStream._quiz.cur(); if (s && s.bs) { if (k === 'ok') s.bs.enter(); else if (k === 'back') s.bs.back(); else s.bs.move(k); } }, k);
+        const until = async (f, ms) => { const end = Date.now() + ms; for (;;) { const v = await f(); if (v || Date.now() >= end) return v; await page.waitForTimeout(80); } };
+        // экран одним снимком: шаг перерыва, тексты, классы корня, анимации (текст, мандарин ::before, вспышка ::after), звук
+        const view = () => page.evaluate(() => {
+            const q = s => document.querySelector(s), root = q('.bs-qz'), h = q('.bs-qz__hint'), x = window.BSStream._quiz.cur().bs.state(), M = window.BSStream._quiz.mel;
+            const an = (s, pe) => { const e = q(s); return e ? getComputedStyle(e, pe || null).animationName : ''; };
+            return { ph: x.ph, st: x.task ? x.task.st : '', task: x.task, pt: q('.bs-qz__pt').textContent, tk: q('.bs-qz__tk').textContent, sub: q('.bs-qz__sub').textContent, hint: h.textContent,
+                cut: h.scrollWidth > h.clientWidth + 1, cls: root.className, mel: M && typeof M.st === 'function' ? M.st() : {}, aTk: an('.bs-qz__tk'), aPt: an('.bs-qz__pt'), aIcon: an('.bs-qz__pause', '::before'),
+                aFlash: an('.bs-qz', '::after'), icon: getComputedStyle(q('.bs-qz__pause'), '::before').content, scores: x.scores.map(s => s.s) };
+        });
+        const budget = async what => { const b = await quizBudget(page, rep, name, what, minPx); rep.dom.push(b.nodes); return b; };
+        const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'mand-' + n + '-' + width + (mute ? '-mute' : '') + '.png') }); };
+        const trace = () => page.evaluate(() => window.BSStream._quiz.voice.trace());
+        let S = null;
+        for (let i = 0; i < 40 && !(S && S.pl === 4); i++) { await page.waitForTimeout(200); S = await scr(); }
+        if (!S || S.pl !== 4) return fail(name + ': в лобби не 4 игрока (' + (S && S.pl) + ')');
+        await page.evaluate(() => { const s = window.BSStream._quiz.cur().bs; for (let i = 0; i < 9; i++) s.move('down'); s.enter(); });
+        S = await until(async () => { const x = await scr(); return x && x.ph === 'q' && x.cur ? x : null; }, 15000);
+        if (!S) return fail(name + ': игра не началась (' + JSON.stringify(await scr()) + ')');
+        // анимации «Горячего мандарина» — только transform/opacity (правило 25)
+        const kf = await page.evaluate(() => { const o = {}; for (const sh of document.styleSheets) { let rs; try { rs = sh.cssRules; } catch (e) { continue; }
+            for (const r of rs) if (r.type === 7 && /^qz(MandGo|Pass|Stop|Flash)$/.test(r.name)) { const pr = new Set(); for (const k of r.cssRules) for (let i = 0; i < k.style.length; i++) pr.add(k.style[i]); o[r.name] = [...pr]; } } return o; });
+        rep.steps.push({ keyframes: kf });
+        const badKf = Object.keys(kf).filter(n => kf[n].some(p => !/^(-webkit-)?(transform|opacity|animation-timing-function)$/.test(p)));
+        if (Object.keys(kf).length < 4 || badKf.length) fail(name + ': анимации мандарина не только transform/opacity или их нет (' + JSON.stringify(kf) + ')');
+        await page.waitForTimeout(600);
+        // ---- перерыв 1 ----
+        await page.evaluate(() => { window.__qzSt = []; window.BSStream._quiz.voice.trace(true); });
+        const okT = await page.evaluate(() => { window.__mT0 = Date.now(); return window.BSStream._quiz.cur().bs.task(); });
+        const v0 = await view();
+        rep.steps.push({ intro: v0 });
+        if (!okT || v0.ph !== 'task' || v0.st !== 'intro') return fail(name + ': перерыв «Горячий мандарин» не начался (' + JSON.stringify({ okT, ph: v0.ph, task: v0.task, pt: v0.pt, sub: v0.sub }) + ')');
+        if (v0.pt !== 'Горячий мандарин!' || v0.tk !== 'Передавайте мандарин по кругу!' || v0.sub !== 'Горячий мандарин' || !/bs-qz--mand/.test(v0.cls) || v0.icon === 'none' || v0.cut)
+            fail(name + ': вступление — ' + JSON.stringify(v0));
+        await page.waitForTimeout(500);                           // появление (0,45 с)
+        await budget('вступление'); await shot('intro');
+        // музыка: без голоса — через 3 с; голос дольше (6 с на 1920) — не позже ~4 с (вступление игру не держит)
+        const tMus = await page.evaluate(() => new Promise(res => { const t0 = window.__mT0, iv = setInterval(() => { const x = window.BSStream._quiz.cur().bs.state(); if (x.task && x.task.st !== 'intro') { clearInterval(iv); res(Date.now() - t0); } else if (Date.now() - t0 > 9000) { clearInterval(iv); res(-1); } }, 20); }));
+        rep.steps.push({ musicAt: tMus });
+        if (tMus < 2900 || tMus > 4600) fail(name + ': музыка через ' + tMus + ' мс от начала перерыва (нужно 3–4,6 с)');
+        let v1 = await view();
+        for (let k = 0; k < 10 && !mute && v1.mel && v1.mel.on && v1.mel.mu !== 0; k++) { await page.waitForTimeout(50); v1 = await view(); }
+        rep.steps.push({ music: v1 });
+        if (v1.st !== 'music' || v1.tk !== 'Передавайте мандарин!' || !/bs-qz--mpass/.test(v1.cls) || v1.aTk !== 'qzPass' || v1.aIcon !== 'qzMandGo' || /\d/.test(v1.pt + v1.tk + v1.hint) || v1.cut)
+            fail(name + ': музыка — экран (' + JSON.stringify({ st: v1.st, pt: v1.pt, tk: v1.tk, hint: v1.hint, cls: v1.cls, aTk: v1.aTk, aIcon: v1.aIcon }) + ')');
+        if (!mute && (!v1.mel.on || !/^mand-(merry|elka|oda|shchedryk|tannenbaum|bereza)$/.test(v1.mel.id || '') || v1.mel.ac !== 'running' || v1.mel.quiet !== true || v1.mel.mu !== 0))
+            fail(name + ': музыка — мотив не звучит своей шиной или фон не молчит (' + JSON.stringify(v1.mel) + ')');
+        if (mute && v1.mel.on) fail(name + ': без звука мотив всё равно играет');
+        if (!mute) {
+            const tr0 = await trace(), played = tr0.some(x => x.ev === 'play' && x.x === HI), mel = tr0.filter(x => x.ev === 'mel').map(x => x.x);
+            if (!played || mel.length !== 1 || !/^mand-/.test(mel[0])) fail(name + ': вступление ведущего не прозвучало или мотив не один (' + JSON.stringify({ played, mel, tts: tts.map(x => x.text).slice(-6) }) + ')');
+        }
+        await budget('музыка'); await shot('music');
+        let v2;
+        if (!mute) {
+            // ОК — «Стоп!» сразу (защита пульта 1 с от начала музыки)
+            await page.waitForTimeout(Math.max(0, 1300 - (await page.evaluate(() => Date.now() - window.__mT0)) + tMus));
+            await key('ok'); v2 = await view();
+        } else {
+            // без звука — «Стоп!» сам, по часам ТВ (6–20 с)
+            const ms = v1.task && v1.task.ms;
+            const tS = await page.evaluate(() => new Promise(res => { const t0 = Date.now(), iv = setInterval(() => { const x = window.BSStream._quiz.cur().bs.state(); if (x.task && x.task.st === 'stop') { clearInterval(iv); res(Date.now() - t0); } else if (Date.now() - t0 > 23000) { clearInterval(iv); res(-1); } }, 20); }));
+            rep.steps.push({ stopAfter: tS, ms });
+            if (tS < 0 || !(ms >= 6000 && ms <= 20000)) fail(name + ': без звука «Стоп!» не наступил сам (' + tS + ' мс, музыка ' + ms + ' мс)');
+            v2 = await view();
+        }
+        rep.steps.push({ stop: v2 });
+        if (v2.st !== 'stop' || v2.pt !== 'Стоп!' || v2.tk !== 'У кого мандарин?' || !/bs-qz--mstop/.test(v2.cls) || v2.aFlash !== 'qzFlash' || v2.aPt !== 'qzStop' || v2.cut ||
+            v2.hint !== 'Влево — задание малышу · вправо — задание взрослому · ОК — задание для всех' || v2.mel.on) fail(name + ': «Стоп!» — ' + JSON.stringify(v2));
+        await page.waitForTimeout(200);
+        await budget('«Стоп!» (вспышка)');
+        await page.waitForTimeout(800);
+        if (!mute) {
+            const m3 = (await view()).mel, tr1 = await trace();
+            if (!(m3.quiet === true && m3.mel >= 0 && m3.mel < 0.01 && m3.bed >= 0 && m3.bed < 0.01)) fail(name + ': после «Стоп!» фоновая музыка не молчит (' + JSON.stringify(m3) + ')');
+            if (!tr1.some(x => x.ev === 'play' && x.x === STOP)) fail(name + ': «Стоп! У кого мандарин?» голосом не прозвучало');
+        }
+        await shot('stop');
+        let done1 = false;
+        if (!mute) {
+            await key('left'); const v3 = await view();
+            rep.steps.push({ kid: v3 });
+            if (v3.st !== 'task' || !v3.task || v3.task.kind !== 'kid' || v3.task.text !== 'Прочитай Деду Морозу стишок!' || v3.pt !== 'У кого мандарин —' || v3.tk !== 'прочитай Деду Морозу стишок!' || v3.cut ||
+                !/^ОК — молодцы, всем \+200 · вправо — другое задание · влево — задание взрослому/.test(v3.hint)) fail(name + ': влево — не задание малышу (стишок) — ' + JSON.stringify(v3));
+            const sayK = await until(() => tts.some(x => x.text === 'У кого мандарин — прочитай Деду Морозу стишок!'), 3000);
+            if (!sayK) fail(name + ': голос задания малышу не «У кого мандарин — прочитай Деду Морозу стишок!» (' + tts.map(x => x.text).slice(-4).join(' | ') + ')');
+            const poem = await page.evaluate(() => [localStorage.getItem('bs_quiz_poem'), window.BSStream._quiz.task.evening(Date.now())]);
+            if (!poem[0] || poem[0] !== poem[1]) fail(name + ': стишок показан, а память вечера не записана (' + JSON.stringify(poem) + ')');
+            await page.waitForTimeout(500);
+            await budget('задание малышу'); await quizFit(page, rep, name, 'задание малышу', ['.bs-qz__pause'], { h: 0.15, gap: 0.5 }); await shot('task-kid');
+            // вправо, вправо, влево — экран сразу; голос — одному последнему заданию (через 0,6 с после нажатий)
+            const nR = tts.length;
+            await key('right'); const k1 = (await scr()).task; await key('right'); const k2 = (await scr()).task; await key('left'); const k3 = (await scr()).task;
+            await page.waitForTimeout(1400);
+            const sayR = tts.slice(nR).map(x => x.text).filter(x => /^У кого мандарин — /.test(x)), v4 = await view();
+            rep.steps.push({ keys: { k1, k2, k3, say: sayR } });
+            if (!k1 || k1.kind !== 'kid' || k1.text === v3.task.text || !k2 || k2.kind !== 'kid' || k2.text === k1.text || !k3 || k3.kind !== 'adult' || v4.tk !== lc(k3.text) || !/влево — задание малышу/.test(v4.hint))
+                fail(name + ': вправо/влево — не те задания (' + JSON.stringify({ k1, k2, k3, tk: v4.tk, hint: v4.hint }) + ')');
+            if (sayR.length !== 1 || !k3 || sayR[0] !== 'У кого мандарин — ' + lc(k3.text)) fail(name + ': вправо, вправо, влево — голос не один раз или не последнему заданию (' + JSON.stringify(sayR) + ')');
+            await budget('задание взрослому'); await shot('task-adult');
+            // ОК сразу после смены задания — не засчитан (1,5 с); потом ОК — всем по +200; дребезг ОК итог не пропускает
+            await key('right'); await key('ok');
+            const g0 = (await scr()).task;
+            if (!g0 || g0.done) fail(name + ': ОК сразу после смены задания засчитал его');
+            await page.waitForTimeout(1600);
+            const before = (await scr()).scores.map(x => x.s);
+            await page.evaluate(() => { const s = window.BSStream._quiz.cur(), t0 = Date.now(); window.__qzHold = 0; s.bs.enter();
+                const iv = setInterval(() => { const x = window.BSStream._quiz.cur(); if (!x || x.bs.state().ph === 'q') { window.__qzHold = Date.now() - t0; clearInterval(iv); } }, 40); });
+            await page.waitForTimeout(80); await key('ok'); await page.waitForTimeout(150);
+            const v5 = await view();
+            rep.steps.push({ done: { before, v5 } });
+            if (v5.ph !== 'task' || !v5.task || !v5.task.done || v5.scores.length !== 4 || v5.scores.some((s, i) => s !== before[i] + 200) || v5.pt !== 'Молодцы!' || v5.tk !== 'Всем по +200 очков!' || !/^ОК — следующий вопрос/.test(v5.hint))
+                fail(name + ': ОК — не «всем по +200» или дребезг пропустил итог (' + JSON.stringify({ before, v5 }) + ')');
+            await budget('всем по +200'); await shot('done');
+            done1 = true;
+        } else {
+            // без нажатий 20 с — задание для всех; ОК — всем по +200
+            const tA = await page.evaluate(() => new Promise(res => { const t0 = Date.now(), iv = setInterval(() => { const x = window.BSStream._quiz.cur().bs.state(); if (x.task && x.task.st === 'task') { clearInterval(iv); res(Date.now() - t0); } else if (Date.now() - t0 > 23000) { clearInterval(iv); res(-1); } }, 50); }));
+            const v3 = await view();
+            rep.steps.push({ all: { after: tA, v3 } });
+            if (tA < 0 || v3.task.kind !== 'all' || v3.pt !== 'Дорогие гости!' || !v3.tk || v3.tk !== v3.task.text || v3.cut) fail(name + ': без нажатий «Стоп!» не перешёл в задание для всех за 20 с (' + JSON.stringify({ tA, v3 }) + ')');
+            await page.waitForTimeout(500);
+            await budget('задание для всех'); await quizFit(page, rep, name, 'задание для всех', ['.bs-qz__pause'], { h: 0.15, gap: 0.5 }); await shot('task-all');
+            await page.waitForTimeout(1100);
+            const before = (await scr()).scores.map(x => x.s);
+            await page.evaluate(() => { const s = window.BSStream._quiz.cur(), t0 = Date.now(); window.__qzHold = 0; s.bs.enter();
+                const iv = setInterval(() => { const x = window.BSStream._quiz.cur(); if (!x || x.bs.state().ph === 'q') { window.__qzHold = Date.now() - t0; clearInterval(iv); } }, 40); });
+            await page.waitForTimeout(150);
+            const v5 = await view();
+            if (!v5.task || !v5.task.done || v5.scores.some((s, i) => s !== before[i] + 200) || v5.tk !== 'Всем по +200 очков!') fail(name + ': ОК — не «всем по +200» (' + JSON.stringify({ before, v5 }) + ')');
+            await budget('всем по +200'); await shot('done');
+            done1 = true;
+        }
+        if (done1) {
+            const sQ = await until(async () => { const x = await scr(); return x && x.ph === 'q' && x.cur ? x : null; }, 13000), hold = await until(() => page.evaluate(() => window.__qzHold), 1000);
+            rep.steps.push({ hold });
+            if (!sQ || hold < 3400) fail(name + ': «Всем по +200 очков!» меньше 3,5 с или вопрос не продолжился (' + hold + ' мс)');
+            const phs = await page.evaluate(() => window.__qzSt.slice()), iq = phs.findIndex(x => x.ph === 'q');
+            rep.steps.push({ phones: phs.map(x => x.ph).join() });
+            if (iq < 1 || phs.slice(0, iq).some(x => x.ph !== 'board')) fail(name + ': телефонам во время перерыва — не таблица (' + phs.map(x => x.ph).join() + ')');
+            if (!mute && (await view()).mel.quiet) fail(name + ': после перерыва фоновая музыка осталась в тишине');
+        }
+        // ---- перерыв 2 (со звуком): пауза в музыке, «Продолжить» — музыка заново; ОК — «Стоп!», ОК — для всех; «Закончить» — лобби ----
+        if (!mute && done1) {
+            await page.waitForTimeout(400);
+            await page.evaluate(() => { window.__qzSt = []; window.BSStream._quiz.voice.trace(true); window.BSStream._quiz.cur().bs.task(); });
+            const m0 = await until(async () => { const x = await scr(); return x && x.task && x.task.st === 'music' ? x.task : null; }, 6000);
+            await page.waitForTimeout(400);
+            await key('back'); await page.waitForTimeout(300);
+            const h1 = await view();
+            rep.steps.push({ hold: h1 });
+            if (!m0 || h1.ph !== 'hold' || h1.mel.on || h1.mel.quiet) fail(name + ': «Назад» в музыке — не пауза с остановленным мотивом и обычным фоном (' + JSON.stringify({ m0, ph: h1.ph, mel: h1.mel }) + ')');
+            await budget('пауза в музыке');
+            await page.waitForTimeout(1500);
+            const h2 = await scr();
+            const pk = await page.evaluate(() => { const x = window.BSStream._quiz.cur(); return !!(x && x.bs && x.bs.pick('go')); });
+            await page.waitForTimeout(400);
+            const r1 = await view(), mels = (await trace()).filter(x => x.ev === 'mel').length;
+            rep.steps.push({ resume: { r1st: r1.st, ms: r1.task && r1.task.ms, mels } });
+            if (h2.ph !== 'hold' || !pk || r1.st !== 'music' || !r1.mel.on || !r1.mel.quiet || mels !== 2 || !(r1.task.ms >= 6000 && r1.task.ms <= 20000)) fail(name + ': «Продолжить» в музыке — музыка не заново (' + JSON.stringify({ h2: h2.ph, pk, st: r1.st, mel: r1.mel, mels, ms: r1.task && r1.task.ms }) + ')');
+            await page.waitForTimeout(800);
+            await key('ok'); const s2 = await view();
+            await page.waitForTimeout(1100);
+            await key('ok'); const a2 = await view();
+            rep.steps.push({ all: { s2: s2.st, a2 } });
+            if (s2.st !== 'stop' || a2.st !== 'task' || !a2.task || a2.task.kind !== 'all' || a2.pt !== 'Дорогие гости!' || a2.tk !== a2.task.text || !/^ОК — молодцы, всем \+200 · вправо — другое задание · влево — задание малышу/.test(a2.hint))
+                fail(name + ': ОК в «Стоп!» — не задание для всех (' + JSON.stringify({ s2: s2.st, a2 }) + ')');
+            const sayA = await until(() => tts.some(x => x.text === 'Дорогие гости! ' + (a2.task && a2.task.text)), 3000);
+            if (!sayA) fail(name + ': голос задания для всех не «Дорогие гости! …»');
+            await page.waitForTimeout(500);
+            await budget('задание для всех'); await shot('task-all');
+            await key('back'); await page.waitForTimeout(300);
+            const pk2 = await page.evaluate(() => { const x = window.BSStream._quiz.cur(); return !!(x && x.bs && x.bs.pick('lobby')); });
+            await page.waitForTimeout(400);
+            const L = await view();
+            if (!pk2 || L.ph !== 'lobby' || L.mel.on || L.mel.quiet || /bs-qz--m(and|pass|stop)/.test(L.cls)) fail(name + ': «Закончить» из задания — не чистое лобби (' + JSON.stringify({ pk2, ph: L.ph, mel: L.mel, cls: L.cls }) + ')');
+            const tr = await trace(), badCut = tr.filter((x, i) => x.ev === 'cut' && !(i > 0 && tr[i - 1].ev === 'hush'));
+            if (badCut.length) fail(name + ': ведущий оборван не по «замолчать»: ' + badCut.map(x => '«' + x.x + '»').join(', '));
+        }
+        rep.domMax = rep.dom.length ? Math.max(...rep.dom) : -1;
+    } finally {
+        await ctx.close();
+    }
+}
 /* «Викторина» через интернет (координатор 2026-12-30: «должно работать на всех ТВ после обычного обновления»): службы нет
  * (quizSvc отвечает ошибкой — старый пакет) или нет даже BSTelegram (MSX, Android, браузер) — комната через ntfy.
  * Серверы ntfy подменены своим в памяти (маршруты Playwright: публикация, поток SSE с retry, опрос) — настоящей сети нет.
@@ -3898,8 +4144,17 @@ async function quizNetSmoke(variant, width) {
         await bctx.close().catch(() => {});
     }
 }
+// «Горячий мандарин» на 1920 и 1280 со звуком и голосом, на 1280 — без звука и голоса (--quiz-w — одна ширина)
+const QUIZ_MAND = [[1920, false], [1280, false], [1280, true]];
+async function quizMandAll() { for (const [w, mute] of QUIZ_MAND) { if (QUIZ_W && w !== QUIZ_W) continue; try { await quizMandSmoke(w, mute); } catch (e) { fail('«Горячий мандарин» ' + w + (mute ? ' без звука' : '') + ': проверка упала: ' + e.message); } } }
+if (process.argv.includes('--quiz-mand')) {
+    await quizMandAll();
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length + ' — ' + report.ourErrors.slice(0, 3).join(' || '));
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
 if (process.argv.includes('--quiz-only')) {
     if (!process.argv.includes('--layout') && QUIZ_NET === null) for (const w of [1920, 1280, 3840]) { if (QUIZ_W && w !== QUIZ_W) continue; try { await quizSmoke(w); } catch (e) { fail('«Викторина» ' + w + ': проверка упала: ' + e.message); } }   // --layout: только раскладка
+    if (!process.argv.includes('--layout') && QUIZ_NET === null) await quizMandAll();
     if (!process.argv.includes('--layout') && !QUIZ_W) for (const [v, w] of [['nosvc', 1920], ['nobstg', 1280], ['kill', 1920]]) { if (QUIZ_NET && QUIZ_NET !== v) continue; try { await quizNetSmoke(v, w); } catch (e) { fail('«Викторина» через интернет (' + v + '): проверка упала: ' + e.message); } }
     if (QUIZ_NET === null && !QUIZ_W) for (const [w, h] of [[1920, 1080], [1280, 720], [2560, 1080], [1024, 768]]) { try { await quizLayout(w, h); } catch (e) { fail('«Викторина» раскладка ' + w + '×' + h + ': проверка упала: ' + e.message); } }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length + ' — ' + report.ourErrors.slice(0, 3).join(' || '));
