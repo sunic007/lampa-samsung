@@ -10281,10 +10281,14 @@ async function serviceTests() {
                             const KW = V.kar.prep({ s: [['aaaaaaaaaaa', 'Take On Me', 'a-ha', 230], ['bbbbbbbbbbb', 'Фаина', 'На-На', 240], ['ccccccccccc', 'Полковнику никто не пишет', 'Би-2', 250],
                                 ['ddddddddddd', 'Нас не догонят', 't.A.T.u.', 220], ['eeeeeeeeeee', 'Belle', 'Петкун, Голубев и Макарский', 300], ['fffffffffff', 'Люби меня, люби', 'Отпетые Мошенники', 210],
                                 ['ggggggggggg', 'Комбат', 'Любэ', 300], ['hhhhhhhhhhh', 'Majnun tol', 'Farrux Zokirov', 260], ['iiiiiiiiiii', 'Учкудук', 'Ялла', 200], ['jjjjjjjjjjj', 'Хаханьки', 'Наташа', 180],
-                                ['kkkkkkkkkkk', 'Снова 2', 'Ната', 190]], c: { ru: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] } });
+                                ['kkkkkkkkkkk', 'Снова 2', 'Ната', 190], ['lllllllllll', 'If I Had A Hammer', 'Peter, Paul and Mary', 200], ['mmmmmmmmmmm', 'Let It Be a Hallelujah', 'Hollies', 210],
+                                ['nnnnnnnnnnn', 'На нашей улице', 'Дворовые', 190]], c: { ru: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] } });
                             const FW = V.kar.findIn, run = q => FW(KW, q, 'all'), ids = q => run(q).l.map(i => KW.s[i].id.charAt(0)).join(''), ex = q => run(q).ex;
                             t('караоке, поиск (ревью): «a-ha», «на-на», «t.a.t.u.» — слово со знаками целиком: как набрано — только эти исполнители и первыми',
                                 ex('a-ha') === 1 && ids('a-ha').charAt(0) === 'a' && ex('на-на') === 1 && ids('на-на').charAt(0) === 'b' && ex('t.a.t.u.') === 1 && ids('t.a.t.u.') === 'd');
+                            // повторное ревью tests-1: последняя часть слова со знаками была началом слова — « a ha» находило « a hammer»
+                            t('караоке, поиск (ревью): слово со знаками — до конца слова: «a-ha» — не «If I Had A Hammer» и не «Hallelujah», «на-на» — не «На нашей улице»; слово без знаков — по-прежнему с начала («hamm»)',
+                                ex('a-ha') === 1 && ids('a-ha').charAt(0) === 'a' && ex('на-на') === 1 && ids('на-на').charAt(0) === 'b' && ex('hamm') === 1 && ids('hamm').charAt(0) === 'l');
                             t('караоке, поиск (ревью): «би 2» и «би-2» — цифра тоже слово: «Би-2» первой, как набрано — одна',
                                 ex('би 2') === 1 && ids('би 2').charAt(0) === 'c' && ex('би-2') === 1 && ids('би-2').charAt(0) === 'c');
                             t('караоке, поиск (ревью): «любэ» — «Любэ» как набрано, «Люби меня» — ниже (по основе слова), «Голубев» (lube внутри слова) — нет',
@@ -10349,12 +10353,21 @@ async function serviceTests() {
                             const o2 = opened.length; z.flush();
                             t('караоке (ревью каталога): разовое обновление — один раз (метка bs_kar_v), дальше каталог из памяти ТВ без сети',
                                 got2.length === 1 && got2[0].b === '2026-12-31' && o2 === 0);
-                            KS.d = null; opened.length = 0; z.store.bs_kar_data = JSON.stringify({ t: Date.now() - 2 * 86400000, d: OLD });   // вчерашний
-                            LS.setItem = (k, v) => { if (k === 'bs_kar_data') throw new Error('QuotaExceededError'); return set0(k, v); };
+                            // (повторное ревью logic-2) свежий не поместился: прежний каталог остаётся, но вчерашним (t = 0), и метки нет — при следующем
+                            // запуске он сразу на экране, свежий — снова в фоне (раньше копию убирали, а метку ставили: каждый запуск ждал сеть)
+                            KS.d = null; opened.length = 0; delete z.store.bs_kar_v;
+                            const old3 = JSON.stringify({ t: Date.now(), d: OLD }); z.store.bs_kar_data = old3;
+                            LS.setItem = (k, v) => { if (k === 'bs_kar_data' && v.length > old3.length) throw new Error('QuotaExceededError'); return set0(k, v); };
                             const got3 = []; V.kar.data(x => got3.push(x));
-                            const o3 = opened.length, kept3 = 'bs_kar_data' in z.store, b3 = KS.d && KS.d.d.b; z.flush();
-                            t('караоке (ревью каталога): свежий каталог не поместился в localStorage — старая копия убрана (не побеждает при запуске), в памяти — свежий',
-                                got3.length === 1 && o3 === 1 && !kept3 && b3 === '2026-12-31');
+                            const o3 = opened.length, b3 = KS.d && KS.d.d.b, v3 = z.store.bs_kar_v; let c3 = null; try { c3 = JSON.parse(z.store.bs_kar_data); } catch (e) { c3 = null; }
+                            z.flush();
+                            t('караоке (ревью каталога): свежий каталог не поместился в localStorage — прежний остаётся вчерашним (t = 0), метки нет; в памяти — свежий',
+                                got3.length === 1 && got3[0].b === '2026-12-01' && o3 === 1 && b3 === '2026-12-31' && !!c3 && c3.t === 0 && !!c3.d && c3.d.b === '2026-12-01' && v3 === undefined);
+                            KS.d = null; KS.load = false; KS.wait = []; KS.fail = false; opened.length = 0;           // следующий запуск
+                            const got3b = []; V.kar.data(x => got3b.push(x));
+                            const o3b = opened.length; z.flush();
+                            t('караоке (ревью каталога): после этого при следующем запуске прежний каталог — сразу на экране, свежий — снова в фоне',
+                                got3b.length === 1 && got3b[0].b === '2026-12-01' && o3b === 1);
                             LS.setItem = set0; KS.d = null; KS.load = false; KS.wait = []; opened.length = 0; delete z.store.bs_kar_v;
                             z.store.bs_kar_data = JSON.stringify({ t: Date.now(), d: OLD });                 // после обновления, а сеть не отвечает
                             z.ctx.XMLHttpRequest = function () {
@@ -10367,7 +10380,15 @@ async function serviceTests() {
                             const o5 = opened.length; z.flush();
                             t('караоке (ревью каталога): сеть не ответила — на экране каталог из памяти ТВ, метки нет (свежий — при следующем запуске), сразу снова в сеть не ходим',
                                 got4.length === 1 && got4[0].s[0].id === 'ccccccccccc' && o4 === 4 && v4 === undefined && !('bs_kar_v' in z.store) && got5.length === 1 && o5 === 4);
-                            z.ctx.XMLHttpRequest = X0; KS.d = null; KS.load = false; KS.wait = []; KS.screen = SC0; delete z.store.bs_kar_data; delete z.store.bs_kar_v;
+                            // (повторное ревью tests-7) одна попытка за запуск: часы вперёд на 11 мин и на сутки (каталог в памяти страницы устарел) — в сеть не идём
+                            const RD = z.ctx.Date; let dt = 0;
+                            z.ctx.Date = class extends RD { static now() { return RD.now() + dt; } };
+                            dt = 11 * 60000; const got6 = []; V.kar.data(x => got6.push(x)); const o6 = opened.length;
+                            dt = 25 * 3600000; const got7 = []; V.kar.data(x => got7.push(x)); const o7 = opened.length;
+                            z.ctx.Date = RD; z.flush();
+                            t('караоке (ревью каталога): сеть не ответила — до перезапуска больше не просим: через 11 мин и через сутки на экране каталог из памяти ТВ, запросов нет',
+                                got6.length === 1 && got6[0].s[0].id === 'ccccccccccc' && o6 === 4 && got7.length === 1 && got7[0].s[0].id === 'ccccccccccc' && o7 === 4);
+                            z.ctx.XMLHttpRequest = X0; KS.d = null; KS.load = false; KS.wait = []; KS.fail = false; KS.screen = SC0; delete z.store.bs_kar_data; delete z.store.bs_kar_v;
                         }
                         {   // ревью 2026-12-31 (races-1): после перезапуска песню с YouTube убрали из очереди и снова добавили из «С YouTube» —
                             // в память ТВ она не попадала (karYtAdd выходил раньше), и после следующего перезапуска в очереди была пустая строка
