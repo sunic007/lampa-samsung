@@ -2891,7 +2891,7 @@
     css_version: '3.5.8',
     app_version: '3.5.8',
     cub_site: 'cub.best',
-    apk_link_download: 'https://github.com/lampa-app/LAMPA/releases/download/v1.12.3/app-lite-release.apk'
+    apk_link_download: 'https://github.com/lampa-app/LAMPA/releases/latest/download/app-lite-release.apk'
   };
   var plugins$1 = [];
   Object.defineProperty(object$2, 'app_digital', {
@@ -3430,7 +3430,7 @@
 
   var html$1I = "<div class=\"files\">\n    <div class=\"files__left\">\n        <div class=\"full-start__poster selector\">\n            <img src=\"{img}\" class=\"full-start__img\" />\n        </div>\n\n        <div class=\"files__info\">\n            <div class=\"files__title\">{title}</div>\n            <div class=\"files__title-original\">{original_title}</div>\n        </div>\n    </div>\n    <div class=\"files__body\">\n        \n    </div>\n</div>";
 
-  var html$1H = "<div class=\"about\">\n    <div>#{about_text}</div>\n\n\n    <div class=\"overhide\">\n        <div class=\"about__contacts\">\n            <div>\n                <small>#{about_channel}</small><br>\n                \@lampabyskaz\n            </div>\n\n            <div>\n                <small>#{about_group}</small><br>\n                @lampa_group\n            </div>\n\n            <div>\n                <small>#{about_version}</small><br>\n                <span class=\"version_app\"></span>\n            </div>\n\n            <div class=\"hide platform_android\">\n                <small>#{about_version} Android APK</small><br>\n                <span class=\"version_android\"></span>\n            </div>\n\n            <div>\n                <small>Hash</small><br>\n                <span>ebadd1ee6bead8cf7b8c976f2d40bc6d</span>\n            </div>\n\n            <div>\n                <small>Builded</small><br>\n                <span>2026-12-29 17:51</span>\n            </div>\n        </div>\n    </div>\n\n    <div class=\"about__rules\">\n        <h3>#{termsofuse_t_01}</h3>\n\n        <p>#{termsofuse_t_02}</p>\n\n        <ol>\n            <li>\n                <h6>#{termsofuse_t_03}</h6>\n\n                <ol>\n                    <li><p>#{termsofuse_t_04}</p></li>\n\n                    <li><p>#{termsofuse_t_05}</p></li>\n\n                    <li><p>#{termsofuse_t_06}</p></li>\n\n                    <li><p>#{termsofuse_t_07}</p></li>\n                </ol>\n                \n            </li>\n\n            <li>\n                <h6>#{termsofuse_t_08}</h6>\n\n                <ol>\n                    <li><p>#{termsofuse_t_09}</p></li>\n                    <li><p>#{termsofuse_t_10}</p></li>\n                </ol>\n            </li>\n\n            <li>\n                <h6>#{termsofuse_t_11}</h6>\n\n                <ol>\n                    <li><p>#{termsofuse_t_12}</p></li>\n                    <li><p>#{termsofuse_t_13}</p></li>\n                </ol>\n            </li>\n        </ol>\n    </div>\n</div>";
+  var html$1H = "<div class=\"about\">\n    <div>#{about_text}</div>\n\n\n    <div class=\"overhide\">\n        <div class=\"about__contacts\">\n            <div>\n                <small>#{about_channel}</small><br>\n                \@lampabyskaz\n            </div>\n\n            <div>\n                <small>#{about_group}</small><br>\n                @lampa_group\n            </div>\n\n            <div>\n                <small>#{about_version}</small><br>\n                <span class=\"version_app\"></span>\n            </div>\n\n            <div class=\"hide platform_android\">\n                <small>#{about_version} Android APK</small><br>\n                <span class=\"version_android\"></span>\n            </div>\n\n            <div>\n                <small>Hash</small><br>\n                <span>6b0fd688e7579fd79c5787602bcc2735</span>\n            </div>\n\n            <div>\n                <small>Builded</small><br>\n                <span>2027-01-01 18:01</span>\n            </div>\n        </div>\n    </div>\n\n    <div class=\"about__rules\">\n        <h3>#{termsofuse_t_01}</h3>\n\n        <p>#{termsofuse_t_02}</p>\n\n        <ol>\n            <li>\n                <h6>#{termsofuse_t_03}</h6>\n\n                <ol>\n                    <li><p>#{termsofuse_t_04}</p></li>\n\n                    <li><p>#{termsofuse_t_05}</p></li>\n\n                    <li><p>#{termsofuse_t_06}</p></li>\n\n                    <li><p>#{termsofuse_t_07}</p></li>\n                </ol>\n                \n            </li>\n\n            <li>\n                <h6>#{termsofuse_t_08}</h6>\n\n                <ol>\n                    <li><p>#{termsofuse_t_09}</p></li>\n                    <li><p>#{termsofuse_t_10}</p></li>\n                </ol>\n            </li>\n\n            <li>\n                <h6>#{termsofuse_t_11}</h6>\n\n                <ol>\n                    <li><p>#{termsofuse_t_12}</p></li>\n                    <li><p>#{termsofuse_t_13}</p></li>\n                </ol>\n            </li>\n        </ol>\n    </div>\n</div>";
 
   var html$1G = "<div class=\"error\">\n    <div class=\"error__ico\"></div>\n    <div class=\"error__body\">\n        <div class=\"error__title\">{title}</div>\n        <div class=\"error__text\">{text}</div>\n    </div>\n</div>";
 
@@ -39169,17 +39169,25 @@
 
     return uid;
   }
+  /**
+   * Ссылка ведёт на youtube.com или его поддомен.
+   * Проверяем именно домен: в параметрах или пути чужой ссылки youtube.com может подставить плагин
+   */
+
+
+  function isYoutubeUrl(url) {
+    return /^(https?:)?\/\/([a-z0-9-]+\.)*youtube\.com(:\d+)?([\/?#]|$)/i.test(((url || '') + '').trim());
+  } // continue_play здесь намеренно не учитывается: плагины ставят его при первом запуске, чтобы отключить рекламу
+
 
   function getMediaType(player_data) {
     var is_torrent = Boolean(player_data.torrent_hash && Torserver.owns(player_data.url));
-    var is_youtube = Boolean(player_data.youtube && Activity.active().component == 'full' && player_data.url.indexOf('youtube.com') > -1);
-    var is_continue = Boolean(player_data.continue_play && Lampa.PlayerPlaylist.get().length > 0 && Lampa.PlayerPlaylist.get().indexOf(player_data) > -1);
+    var is_youtube = Boolean(player_data.youtube && Activity.active().component == 'full' && isYoutubeUrl(player_data.url));
     return {
       iptv: player_data.iptv,
       torrent: is_torrent,
       youtube: is_youtube,
-      "continue": is_continue,
-      any: is_torrent || is_youtube || is_continue || player_data.iptv
+      any: is_torrent || is_youtube || player_data.iptv
     };
   }
 
@@ -40080,6 +40088,8 @@
   var running = 0;
   var player_data = {};
   var prerolls_played = [];
+  var was_shown = false; // был ли показан хотя бы один ролик за этот запуск
+
   var Manager$1 = new VastManager({
     api: 'preroll',
     cooling: 1000 * 60 * 5
@@ -40102,14 +40112,14 @@
     console.log('Ad', 'preroll launch');
     var advert = preroll.vast_api == 3 ? new Vast3(preroll) : new Vast(preroll);
 
-    var next = function next(mark) {
+    var next = function next() {
       var any = getAnyPreroll();
-      mark && Manager$1.markCooling();
       any ? video(any, num + 1, started, ended) : ended();
     };
 
     advert.listener.follow('launch', started);
     advert.listener.follow('ended', function () {
+      was_shown = true;
       num < 2 ? next() : ended();
     });
     advert.listener.follow('error', function () {
@@ -40207,14 +40217,14 @@
     player_data = data;
     prerolls_played = []; // Пометить регион для таргетинга рекламы
 
-    player_data.ad_region = vpn.code(); // Не показывать рекламу для iptv/torrent/youtube/continue
+    player_data.ad_region = vpn.code(); // Не показывать рекламу для iptv/torrent/youtube
 
     var type = IMA.getMediaType(data);
     var whoi = Account.hasPremium() ? 'premium' : Personal.confirm() ? 'personal' : 'none';
     ServiceMetric.counter('ad_preroll_start', vpn.code(), whoi, type.any ? 'skip' : 'show');
 
     if (type.any) {
-      console.log('Ad', 'preroll skipped, no vast api or iptv/torrent/youtube/continue', type);
+      console.log('Ad', 'preroll skipped, iptv/torrent/youtube', type);
       return call();
     } // Бывает что плеер по несколько раз запускается, 
     // проверяем чтобы реклама не запускалась несколько раз подряд
@@ -40223,9 +40233,12 @@
     if (running) return console.log('Ad', 'preroll skipped, already running'); // Помечаем время запуска рекламы
 
     running = Date.now();
+    was_shown = false;
 
     var ended = function ended() {
-      running = 0;
+      running = 0; // Перерыв отсчитываем от конца показа. Если были только ошибки, рекламы зритель не видел — перерыв не нужен
+
+      if (was_shown) Manager$1.markCooling();
       console.log('Ad', 'preroll ended');
       call();
     }; // Получаем данные для показа рекламы (преролл или плагин)
@@ -46231,6 +46244,9 @@
     } else if (agent.indexOf("maple") > -1) {
       Storage.set('platform', 'orsay');
       Orsay.init();
+    } // Linux встречается и в браузерах телевизоров. Проверяем X11 и исключаем ТВ и сенсорные устройства.
+    else if (/\(x11;[^)]*\blinux\b/.test(agent) && !Utils$1.isTouchDevice() && !tvbox() && !/tizen|web[o0]s|smart-tv|hbbtv|vidaa/.test(agent)) {
+      Storage.set('platform', 'browser');
     } else {
       Storage.set('platform', '');
     }
@@ -46364,15 +46380,18 @@
   }
   /**
    * Установка приложения
-   * @param {String} what - что устанавливать? apk
+   * @param {String} what - что устанавливать? apk, apk_update (старое APK, обновить)
    * @returns void
    */
 
 
   function install$2(what) {
-    if ($('.modal').length) Modal.close();
+    var update = what == 'apk_update';
+    var back = update ? Controller.enabled().name : 'content'; // Обновление открываем поверх уже открытого окна, не закрывая его
 
-    if (what == 'apk') {
+    if ($('.modal').length && !update) Modal.close();
+
+    if (what == 'apk' || update) {
       var html = Template.js('account_none');
 
       if (tv()) {
@@ -46383,8 +46402,8 @@
         });
       } else html.addClass('account-modal-split--mobile');
 
-      html.find('.account-modal-split__title').text(Lang.translate('install_app_apk_title'));
-      html.find('.account-modal-split__text').html(Lang.translate('install_app_apk_text'));
+      html.find('.account-modal-split__title').text(Lang.translate(update ? 'update_app_apk_title' : 'install_app_apk_title'));
+      html.find('.account-modal-split__text').html(Lang.translate(update ? 'update_app_apk_text' : 'install_app_apk_text'));
       html.find('.account-modal-split__qr-text').text(Lang.translate('install_app_apk_qr'));
       html.find('.simple-button').text(Lang.translate('copy_link_buffer')).on('hover:enter', function () {
         Utils$1.copyTextToClipboard(object$2.apk_link_download, function () {
@@ -46393,6 +46412,17 @@
           });
         });
       });
+
+      if (update) {
+        var hide = $('<div class="simple-button simple-button--inline selector"></div>');
+        hide.text(Lang.translate('update_app_apk_hide')).on('hover:enter', function () {
+          Storage.set('apk_update_hidden', true);
+          Modal.close();
+          Controller.toggle(back);
+        });
+        $(html).find('.account-modal-split__info').append(hide);
+      }
+
       Modal.open({
         title: '',
         html: $(html),
@@ -46402,7 +46432,7 @@
         },
         onBack: function onBack() {
           Modal.close();
-          Controller.toggle('content');
+          Controller.toggle(back);
         }
       });
     } else {
@@ -46450,6 +46480,9 @@
 
   function init$D() {
     if (Platform.is('android')) {
+      Lampa.Listener.follow('app', function (e) {
+        if (e.type == 'ready' && isOldApk() && !Storage.get('apk_update_hidden', 'false')) setTimeout(showUpdateApk, 2000);
+      });
       Params.listener.follow('button', function (e) {
         if (e.name === 'reset_player') {
           resetDefaultPlayer();
@@ -46619,6 +46652,24 @@
         return false;
       }
     } else return false;
+  }
+  /**
+   * APK 7.x - старая сборка (versionName вида 7.7.8-100). Актуальные версии - 1.x
+   */
+
+
+  function isOldApk() {
+    return typeof AndroidJS !== 'undefined' && parseInt(AndroidJS.appVersion(), 10) === 7;
+  }
+
+  function showUpdateApk() {
+    // Конец загрузки страницы закрывает все окна, поэтому ждем его
+    var wait = setInterval(function () {
+      var page = $('.activity--active');
+      if (!page.length || page.hasClass('activity--load')) return;
+      clearInterval(wait);
+      Platform.install('apk_update');
+    }, 1000);
   }
 
   function resolveCard(data) {
@@ -57523,6 +57574,44 @@ else if (element.url) {
     voices: voices
   };
 
+  /**
+   * Наибольшее качество раздачи. Источники могут расходиться: парсер отдаёт info.quality 480
+   * для раздачи, у которой в ffprobe видео 3840x1746
+   * @param {string|null} title_resolution - качество из названия (TitleParser.general().resolution): 4K, FHD...
+   * @param {number|string|null} info_quality - качество от парсера: 2160, 1080...
+   * @param {{width: number, height: number}|null} video - видеодорожка из ffprobe
+   * @returns {string} 4K, 2K, FHD, HD, SD, LD или пустая строка
+   */
+
+  function resolution(title_resolution, info_quality, video) {
+    var title_quality = [2160, 1440, 1080, 720, 480, 360].find(function (q) {
+      return Utils$1.qualityToText(q + 'p') === title_resolution;
+    }) || 0;
+    var video_quality = video ? Utils$1.resolutionToQuality(video.width, video.height) : 0;
+    var quality = Math.max(title_quality, parseInt(info_quality) || 0, video_quality);
+    return quality ? Utils$1.qualityToText(quality + 'p') : '';
+  }
+  /**
+   * Качество раздачи из выдачи парсера, одно и то же для метки и фильтра
+   * @param {object} element - раздача: general (TitleParser.general()), info, ffprobe
+   * @returns {string} 4K, 2K, FHD, HD, SD, LD или пустая строка
+   */
+
+
+  function torrent(element) {
+    var general = element.general || {};
+    var info = element.info || {};
+    var video = (element.ffprobe || []).find(function (a) {
+      return a.codec_type == 'video';
+    });
+    return resolution(general.resolution, info.quality, video);
+  }
+
+  var TorrentQuality = {
+    resolution: resolution,
+    torrent: torrent
+  };
+
   var filter_langs = [{
     title: '#{filter_lang_ru}',
     code: 'ru'
@@ -58254,9 +58343,10 @@ else if (element.url) {
             var any = false;
             arr.forEach(function (a) {
               if (type == 'quality') {
-                if (a == '4k' && test('(4k|uhd)[ |\\]|,|$]|2160[pр]|ultrahd')) any = true;
-                if (a == '1080p' && test('fullhd|1080[pр]')) any = true;
-                if (a == '720p' && test('720[pр]')) any = true;
+                var quality = TorrentQuality.torrent(element);
+                if (a == '4k' && (test('(4k|uhd)[ |\\]|,|$]|2160[pр]|ultrahd') || quality == '4K')) any = true;
+                if (a == '1080p' && (test('fullhd|1080[pр]') || quality == 'FHD')) any = true;
+                if (a == '720p' && (test('720[pр]') || quality == 'HD')) any = true;
               }
 
               if (type == 'voice') {
@@ -58422,7 +58512,10 @@ else if (element.url) {
           var ffprobe_elem = item.find('.torrent-item__ffprobe');
           var ffprobe_tags = [];
           var general = element.general || {};
-          var quality = general.resolution || (element.info && element.info.quality ? Utils$1.qualityToText(element.info.quality + 'p') : '');
+          var video = element.ffprobe.find(function (a) {
+            return a.codec_type == 'video';
+          });
+          var quality = TorrentQuality.torrent(element);
 
           if (object.movie.number_of_seasons && general.season) {
             ffprobe_elem.append('<div class="m-general"><div>S' + general.season + '</div>' + (general.episodes ? '<div>' + general.episodes + '</div>' : '') + '</div>');
@@ -58435,13 +58528,6 @@ else if (element.url) {
           if (general.hdr) ffprobe_tags.push({
             media: 'resolution',
             value: 'HDR'
-          });
-          var video = element.ffprobe.find(function (a) {
-            return a.codec_type == 'video';
-          });
-          if (!quality && video) ffprobe_tags.push({
-            media: 'resolution',
-            value: Utils$1.qualityToText(Utils$1.resolutionToQuality(video.width, video.height, 'p'))
           });
           var audio = element.ffprobe.filter(function (a) {
             return a.codec_type == 'audio' && a.tags;
@@ -68109,6 +68195,9 @@ else if (element.url) {
     install_app_apk_title: 'Как установить Lampa на Android',
     install_app_apk_text: 'Мы заметили, что для запуска Lampa на Android вы используете MediaStationX. Мы рекомендуем вам установить Lampa в виде APK-приложения. Это обеспечит более стабильную работу и доступ ко всем функциям приложения. <br><br>Перейдите в группу <span class="account-modal__site">@lampa_group</span> в Телеграме, чтобы скачать последнюю версию APK и инструкции по установке.',
     install_app_apk_qr: 'Отсканируйте QR-код, чтобы скачать Lampa APK',
+    update_app_apk_title: 'Обновите приложение Lampa',
+    update_app_apk_text: 'У вас установлена старая версия APK. Установите новую, чтобы приложение работало стабильно и были доступны все функции.<br><br>Если установка не проходит, удалите старое приложение и установите заново (локальные настройки сбросятся).',
+    update_app_apk_hide: 'Больше не показывать',
     ad: 'Реклама',
     ad_disable: 'Подписавшись на CUB Premium, вы забудете о рекламе.',
     ad_plugin: 'Реклама от плагина',
@@ -69428,6 +69517,9 @@ else if (element.url) {
     install_app_apk_title: 'How to install Lampa on Android',
     install_app_apk_text: 'We noticed that you use MediaStationX to run Lampa on Android. We recommend installing Lampa as an APK app. This will ensure more stable operation and access to all the app\'s features. <br><br>Go to the <span class="account-modal__site">@lampa_group</span> Telegram group to download the latest APK and installation instructions.',
     install_app_apk_qr: 'Scan the QR code to download the Lampa APK',
+    update_app_apk_title: 'Update the Lampa app',
+    update_app_apk_text: 'You are using an old APK version. Install the new one to keep the app stable and get all features.<br><br>If the installation fails, remove the old app and install it again (local settings will be reset).',
+    update_app_apk_hide: 'Don\'t show again',
     copy_link_buffer: 'Copy link',
     tv_status_returning_series: 'Returning series',
     tv_status_planned: 'Planned',
@@ -74555,8 +74647,8 @@ else if (element.url) {
     console.log('App', 'is PWA:', Utils$1.isPWA());
     console.log('App', 'platform:', Storage.get('platform', 'noname'));
     console.log('App', 'version:', object$2.app_version);
-    console.log('App', 'build date:', '2026-12-29 17:51');
-    console.log('App', 'hash', 'ebadd1ee6bead8cf7b8c976f2d40bc6d');
+    console.log('App', 'build date:', '2027-01-01 18:01');
+    console.log('App', 'hash', '6b0fd688e7579fd79c5787602bcc2735');
     console.log('App', 'location:', location.href); // Записываем uid
 
     if (!Storage.get('lampa_uid', '')) Storage.set('lampa_uid', Utils$1.uid()); // Ренедрим лампу
